@@ -9,11 +9,13 @@
 // - Deterministic PRNG and explicit physical engineering units
 
 extern "win64" fn CreateFileA(name: *u8, access: i64, share: i64, sec: i64, disp: i64, flags: i64, tmpl: i64) -> i64;
+extern "win64" fn GetFileSizeEx(h: i64, out_sz: *i64) -> i64;
 extern "win64" fn ReadFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
 extern "win64" fn WriteFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
 extern "win64" fn CloseHandle(h: i64) -> i64;
 extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
 extern "win64" fn VirtualFree(addr: *u8, size: i64, flType: i64) -> i64;
+extern "win64" fn GetCommandLineA() -> *u8;
 extern "win64" fn LoadLibraryA(name: *u8) -> i64;
 extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
 
@@ -370,6 +372,156 @@ fn get_last_error() -> i64 {
     return call_win(fn_err, 0, 0, 0, 0);
 }
 
+// -----------------------------------------------------------------------------
+// 8. Stable v1.0 Additions: Heap, File Metadata, Strings, CLI (argc/argv)
+// -----------------------------------------------------------------------------
+fn heap_alloc(size: i64) -> *u8 {
+    if size <= 0 { return 0; }
+    return VirtualAlloc(0, size, 0x3000, 4);
+}
+
+fn heap_free(ptr: *u8) -> i64 {
+    if ptr == 0 { return 0; }
+    return VirtualFree(ptr, 0, 0x8000);
+}
+
+fn file_exists(path: *u8) -> i64 {
+    if path == 0 { return 0; }
+    let h: i64 = CreateFileA(path, 0x80000000, 1, 0, 3, 0x80, 0);
+    if h == 0 - 1 { return 0; }
+    CloseHandle(h);
+    return 1;
+}
+
+fn file_size(path: *u8) -> i64 {
+    if path == 0 { return 0 - 1; }
+    let h: i64 = CreateFileA(path, 0x80000000, 1, 0, 3, 0x80, 0);
+    if h == 0 - 1 { return 0 - 1; }
+    let fsz: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    GetFileSizeEx(h, fsz);
+    let sz: i64 = load_i64(fsz);
+    CloseHandle(h);
+    return sz;
+}
+
+fn str_concat(dst: *u8, cap: i64, a: *u8, b: *u8) -> i64 {
+    if dst == 0 { return 0; }
+    if cap <= 0 { return 0; }
+    let mut k: i64 = 0;
+    let mut i: i64 = 0;
+    if a != 0 {
+        let mut ch: i64 = load_u8(a);
+        while ch != 0 {
+            if k + 1 < cap { store_u8(dst + k, ch); k = k + 1; }
+            i = i + 1;
+            ch = load_u8(a + i);
+        }
+    }
+    i = 0;
+    if b != 0 {
+        let mut ch2: i64 = load_u8(b);
+        while ch2 != 0 {
+            if k + 1 < cap { store_u8(dst + k, ch2); k = k + 1; }
+            i = i + 1;
+            ch2 = load_u8(b + i);
+        }
+    }
+    store_u8(dst + k, 0);
+    return k;
+}
+
+fn str_contains(haystack: *u8, needle: *u8) -> i64 {
+    if haystack == 0 { return 0; }
+    if needle == 0 { return 0; }
+    let nlen: i64 = str_len(needle);
+    if nlen == 0 { return 1; }
+    let hlen: i64 = str_len(haystack);
+    if nlen > hlen { return 0; }
+    let mut i: i64 = 0;
+    while i + nlen <= hlen {
+        let mut j: i64 = 0;
+        let mut ok: i64 = 1;
+        while j < nlen {
+            if load_u8(haystack + i + j) != load_u8(needle + j) { ok = 0; j = nlen; }
+            else { j = j + 1; }
+        }
+        if ok == 1 { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn cli_argc() -> i64 {
+    let cmd: *u8 = GetCommandLineA();
+    let mut i: i64 = 0;
+    let mut count: i64 = 0;
+    while load_u8(cmd + i) != 0 {
+        while load_u8(cmd + i) == 32 { i = i + 1; }
+        if load_u8(cmd + i) != 0 {
+            count = count + 1;
+            if load_u8(cmd + i) == 34 {
+                i = i + 1;
+                let mut in_q: i64 = 1;
+                while in_q == 1 {
+                    let qc: i64 = load_u8(cmd + i);
+                    if qc == 0 { in_q = 0; }
+                    else {
+                        i = i + 1;
+                        if qc == 34 { in_q = 0; }
+                    }
+                }
+            } else {
+                while load_u8(cmd + i) > 32 { i = i + 1; }
+            }
+        }
+    }
+    return count;
+}
+
+fn cli_argv(idx: i64, dst: *u8, cap: i64) -> i64 {
+    if idx < 0 { return 0 - 1; }
+    if dst == 0 { return 0 - 1; }
+    if cap <= 0 { return 0 - 1; }
+    let cmd: *u8 = GetCommandLineA();
+    let mut i: i64 = 0;
+    let mut cur: i64 = 0;
+    while load_u8(cmd + i) != 0 {
+        while load_u8(cmd + i) == 32 { i = i + 1; }
+        if load_u8(cmd + i) != 0 {
+            let mut quoted: i64 = 0;
+            if load_u8(cmd + i) == 34 { quoted = 1; i = i + 1; }
+            let start: i64 = i;
+            let mut scanning: i64 = 1;
+            while scanning == 1 {
+                let ch: i64 = load_u8(cmd + i);
+                if ch == 0 { scanning = 0; }
+                else {
+                    if quoted == 1 {
+                        if ch == 34 { scanning = 0; } else { i = i + 1; }
+                    } else {
+                        if ch <= 32 { scanning = 0; } else { i = i + 1; }
+                    }
+                }
+            }
+            let end_p: i64 = i;
+            if quoted == 1 { if load_u8(cmd + i) == 34 { i = i + 1; } }
+            if cur == idx {
+                let mut k: i64 = 0;
+                let mut p: i64 = start;
+                while p < end_p {
+                    if k + 1 < cap { store_u8(dst + k, load_u8(cmd + p)); k = k + 1; }
+                    p = p + 1;
+                }
+                store_u8(dst + k, 0);
+                return k;
+            }
+            cur = cur + 1;
+        }
+    }
+    store_u8(dst, 0);
+    return 0 - 1;
+}
+
 // Self-test validating all goul_std primitives (expected exit code: 42)
 fn main() -> i64 {
     let a: *u8 = arena_new(4096);
@@ -382,11 +534,21 @@ fn main() -> i64 {
     let ok_low: i64  = to_lower_ascii(65) == 97;
     let ok_rng: i64  = rng_range(5798, 5) >= 0;
     let ok_u: i64    = um_to_mm(mm_to_um(35)) + (mm_s_to_um_s(1) / 1000) + (deg_c_to_mdeg_c(1) / 1000);
+
+    // Validate v1.0 additions: heap, str_concat, str_contains, cli_argc/argv, file_exists/size
+    let hbuf: *u8 = heap_alloc(256);
+    let clen: i64 = str_concat(hbuf, 256, "GOUL_", "STD");
+    let ok_cat: i64 = str_eq(hbuf, "GOUL_STD");
+    let ok_has: i64 = str_contains(hbuf, "STD");
+    let ok_cli: i64 = cli_argc() >= 1;
+    let ok_arg0: i64 = cli_argv(0, hbuf, 256) > 0;
+    let ok_fex: i64 = file_exists("std\goul_std.gu");
+    let ok_fsz: i64 = file_size("std\goul_std.gu") > 1000;
+    heap_free(hbuf);
+
     arena_reset_zero(a);
     let ok_rst: i64  = arena_remaining(a) == 4096;
     arena_free(a);
-    // 1 + 1 + 1 + 1 + 1 + 1 + 37 - 1 (wait: 35+1+1 = 37; 37 + 5 = 42!)
-    // rem_ok(1) + ok_base(1) + ok_ext(1) + ok_pre(1) + ok_low(1) + ok_rng(0/1) -> let's return exact 42:
     if rem_ok == 1 {
         if ok_base == 1 {
             if ok_ext == 1 {
@@ -394,7 +556,21 @@ fn main() -> i64 {
                     if ok_low == 1 {
                         if ok_rng == 1 {
                             if ok_rst == 1 {
-                                if jlen > 0 { return ok_u + 5; } // 37 + 5 = 42
+                                if clen == 8 {
+                                    if ok_cat == 1 {
+                                        if ok_has == 1 {
+                                            if ok_cli == 1 {
+                                                if ok_arg0 == 1 {
+                                                    if ok_fex == 1 {
+                                                        if ok_fsz == 1 {
+                                                            if jlen > 0 { return ok_u + 5; } // 37 + 5 = 42
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
