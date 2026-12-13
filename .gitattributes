@@ -1,0 +1,7 @@
+# G.O.U.L. source files (.gu)
+*.gu linguist-detectable=true
+
+# Exclude bootstrap, test scripts and tooling from GitHub language bar
+*.ps1 linguist-vendored
+stage0/* linguist-vendored
+tests/* linguist-vendored

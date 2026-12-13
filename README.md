@@ -23,6 +23,11 @@ A **G.O.U.L.** é uma linguagem de programação compilada (AOT), estaticamente 
 
 ## Uso Rápido
 
+### Abrir o Terminal Interativo (REPL — igual ao Python)
+```powershell
+.\bin\goul.exe
+```
+
 ### Executar diretamente um arquivo `.gu` (Runner)
 ```powershell
 .\bin\goul.exe entrada.gu
@@ -43,14 +48,12 @@ A **G.O.U.L.** é uma linguagem de programação compilada (AOT), estaticamente 
 powershell -ExecutionPolicy Bypass -File .\tests\run_tests.ps1
 ```
 
-## Instalação Rápida no Windows (`PATH`)
-1. Baixe `GOUL_v1.0.0_win64.zip` na aba **Releases** e extraia para uma pasta fixa (ex.: `C:\GOUL`).
-2. Adicione ao `PATH` do usuário no PowerShell:
+## Instalação Rápida no Windows (1 Clique)
+1. Baixe **[goul_install.exe](https://github.com/gearsbr/G.O.U.L/releases/latest/download/goul_install.exe)** na aba **Releases** e execute com duplo clique.
+2. O instalador instala automaticamente em `C:\GOUL`, configura o `PATH` do usuário e associa arquivos **`.gu`** no Windows.
+3. Reabra o terminal e digite:
 ```powershell
-[Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";C:\GOUL", "User")
-```
-3. Reabra o terminal e execute de qualquer pasta:
-```powershell
-goul.exe meu_programa.gu
-goul.exe meu_programa.gu meu_programa.exe
+goul              # abre o terminal interativo (>>>)
+goul app.gu       # executa direto
+goul app.gu app.exe  # compila para .exe nativo
 ```

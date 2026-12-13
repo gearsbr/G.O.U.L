@@ -1503,6 +1503,157 @@ fn expand_alib_imports(ctx: *u8, src: *u8, sz: i64) -> *u8 {
     return out;
 }
 
+fn run_repl(self_cmd: *u8) -> i64 {
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let crt: i64 = LoadLibraryA("msvcrt.dll");
+    let fn_gsh: i64 = GetProcAddress(k32, "GetStdHandle");
+    let fn_tmp: i64 = GetProcAddress(k32, "GetTempPathA");
+    let fn_del: i64 = GetProcAddress(k32, "DeleteFileA");
+    let fn_sys: i64 = GetProcAddress(crt, "system");
+    let h_in: i64 = call_win(fn_gsh, 0 - 10, 0, 0, 0);
+    let h_out: i64 = call_win(fn_gsh, 0 - 11, 0, 0, 0);
+
+    let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    let line: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+    let src_buf: *u8 = VirtualAlloc(0, 1024, 0x3000, 4);
+    let cmd_buf: *u8 = VirtualAlloc(0, 1024, 0x3000, 4);
+    let out_buf: *u8 = VirtualAlloc(0, 128, 0x3000, 4);
+
+    // Extract self_exe path (argv[0])
+    let exe_p: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+    let mut ei: i64 = 0;
+    let mut ek: i64 = 0;
+    if load_u8(self_cmd) == 34 {
+        ei = 1;
+        let mut sc_e: i64 = 1;
+        while sc_e == 1 {
+            let ec: i64 = load_u8(self_cmd + ei);
+            if ec == 0 { sc_e = 0; }
+            else {
+                if ec == 34 { sc_e = 0; }
+                else { store_u8(exe_p + ek, ec); ek = ek + 1; ei = ei + 1; }
+            }
+        }
+        store_u8(exe_p + ek, 0);
+    } else {
+        while load_u8(self_cmd + ei) > 32 {
+            store_u8(exe_p + ek, load_u8(self_cmd + ei));
+            ek = ek + 1; ei = ei + 1;
+        }
+        store_u8(exe_p + ek, 0);
+    }
+
+    let tpath: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+    let tlen: i64 = call_win(fn_tmp, 260, tpath, 0, 0);
+    copy_str(tpath, tlen, "goul_repl.gu");
+
+    let banner1: *u8 = "G.O.U.L. v1.0.0 (win64 x86-64) - GEARS. Corporation";
+    let banner2: *u8 = "Type an expression (e.g. 20 + 22), 'help', or 'exit' to quit.";
+    let nl: *u8 = VirtualAlloc(0, 4, 0x3000, 4);
+    store_u8(nl, 13); store_u8(nl + 1, 10);
+    let mut bl1: i64 = 0; while load_u8(banner1 + bl1) != 0 { bl1 = bl1 + 1; }
+    let mut bl2: i64 = 0; while load_u8(banner2 + bl2) != 0 { bl2 = bl2 + 1; }
+    WriteFile(h_out, banner1, bl1, io, 0); WriteFile(h_out, nl, 2, io, 0);
+    WriteFile(h_out, banner2, bl2, io, 0); WriteFile(h_out, nl, 2, io, 0);
+
+    let ch_buf: *u8 = VirtualAlloc(0, 8, 0x3000, 4);
+    let mut running: i64 = 1;
+    while running == 1 {
+        WriteFile(h_out, ">>> ", 4, io, 0);
+        let mut n: i64 = 0;
+        let mut rd_line: i64 = 1;
+        while rd_line == 1 {
+            store_i64(io, 0);
+            let ok: i64 = ReadFile(h_in, ch_buf, 1, io, 0);
+            if ok == 0 { if n == 0 { return 0; } rd_line = 0; }
+            else {
+                if load_i64(io) <= 0 { if n == 0 { return 0; } rd_line = 0; }
+                else {
+                    let c_in: i64 = load_u8(ch_buf);
+                    if c_in == 10 { rd_line = 0; }
+                    else {
+                        if c_in != 13 {
+                            if n < 500 { store_u8(line + n, c_in); n = n + 1; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Strip trailing spaces
+        let mut trim: i64 = 1;
+        while trim == 1 {
+            if n > 0 {
+                let lc: i64 = load_u8(line + n - 1);
+                if lc <= 32 { n = n - 1; } else { trim = 0; }
+            } else { trim = 0; }
+        }
+        store_u8(line + n, 0);
+
+        if n > 0 {
+            let lh: i64 = hash_str(line);
+            if lh == hash_str("exit") { running = 0; }
+            else {
+                if lh == hash_str("quit") { running = 0; }
+                else {
+                    if lh == hash_str("help") {
+                        let h1: *u8 = "Commands: exit | quit | help";
+                        let h2: *u8 = "Examples: 20 + 22   or   let x: i64 = 7; return x * 6;";
+                        let mut hl1: i64 = 0; while load_u8(h1 + hl1) != 0 { hl1 = hl1 + 1; }
+                        let mut hl2: i64 = 0; while load_u8(h2 + hl2) != 0 { hl2 = hl2 + 1; }
+                        WriteFile(h_out, h1, hl1, io, 0); WriteFile(h_out, nl, 2, io, 0);
+                        WriteFile(h_out, h2, hl2, io, 0); WriteFile(h_out, nl, 2, io, 0);
+                    } else {
+                        // Check if line contains ';'
+                        let mut has_semi: i64 = 0;
+                        let mut si: i64 = 0;
+                        while si < n {
+                            if load_u8(line + si) == 59 { has_semi = 1; }
+                            si = si + 1;
+                        }
+                        let mut sp: i64 = 0;
+                        if has_semi == 1 {
+                            sp = sp + append_str(src_buf, sp, "fn main() -> i64 { ");
+                            sp = sp + append_str(src_buf, sp, line);
+                            sp = sp + append_str(src_buf, sp, " return 0; }");
+                        } else {
+                            sp = sp + append_str(src_buf, sp, "fn main() -> i64 { return ");
+                            sp = sp + append_str(src_buf, sp, line);
+                            sp = sp + append_str(src_buf, sp, "; }");
+                        }
+                        store_u8(src_buf + sp, 10); sp = sp + 1;
+                        let hf: i64 = CreateFileA(tpath, 0x40000000, 0, 0, 2, 0x80, 0);
+                        if hf != 0 - 1 {
+                            WriteFile(hf, src_buf, sp, io, 0);
+                            CloseHandle(hf);
+                            let mut cp: i64 = 0;
+                            store_u8(cmd_buf + cp, 34); cp = cp + 1;
+                            store_u8(cmd_buf + cp, 34); cp = cp + 1;
+                            cp = cp + append_str(cmd_buf, cp, exe_p);
+                            store_u8(cmd_buf + cp, 34); cp = cp + 1;
+                            store_u8(cmd_buf + cp, 32); cp = cp + 1;
+                            store_u8(cmd_buf + cp, 34); cp = cp + 1;
+                            cp = cp + append_str(cmd_buf, cp, tpath);
+                            store_u8(cmd_buf + cp, 34); cp = cp + 1;
+                            store_u8(cmd_buf + cp, 34); cp = cp + 1;
+                            store_u8(cmd_buf + cp, 0);
+                            let rc: i64 = call_win(fn_sys, cmd_buf, 0, 0, 0);
+                            call_win(fn_del, tpath, 0, 0, 0);
+                            let mut op: i64 = 0;
+                            op = op + append_str(out_buf, op, "=> ");
+                            op = op + append_u64(out_buf, op, rc);
+                            store_u8(out_buf + op, 13); op = op + 1;
+                            store_u8(out_buf + op, 10); op = op + 1;
+                            WriteFile(h_out, out_buf, op, io, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 fn main() -> i64 {
     let ctx: *u8 = VirtualAlloc(0, 320, 0x3000, 4);
     let tbuf: *u8 = VirtualAlloc(0, 524288, 0x3000, 4);
@@ -1543,9 +1694,26 @@ fn main() -> i64 {
         while load_u8(cmd + p) > 32 { p = p + 1; }
     }
     while load_u8(cmd + p) == 32 { p = p + 1; }
+    if load_u8(cmd + p) == 0 {
+        return run_repl(cmd);
+    }
     if load_u8(cmd + p) != 0 {
-        in_path = cmd + p;
-        while load_u8(cmd + p) > 32 { p = p + 1; }
+        if load_u8(cmd + p) == 34 {
+            p = p + 1;
+            in_path = cmd + p;
+            let mut q2: i64 = 1;
+            while q2 == 1 {
+                let c2: i64 = load_u8(cmd + p);
+                if c2 == 0 { q2 = 0; }
+                else {
+                    if c2 == 34 { store_u8(cmd + p, 0); p = p + 1; q2 = 0; }
+                    else { p = p + 1; }
+                }
+            }
+        } else {
+            in_path = cmd + p;
+            while load_u8(cmd + p) > 32 { p = p + 1; }
+        }
         if load_u8(cmd + p) == 32 {
             store_u8(cmd + p, 0);
             p = p + 1;

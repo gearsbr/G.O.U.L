@@ -1,0 +1,50 @@
+// G.O.U.L. Official 1-Click Installer (written 100% in G.O.U.L.)
+// Installs goul.exe + std/goul_std.gu to C:\GOUL, adds to PATH, and registers .gu in Windows.
+
+extern "win64" fn LoadLibraryA(name: *u8) -> i64;
+extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
+extern "win64" fn WriteFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
+extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
+
+fn print_ln(h: i64, s: *u8, io: *i64) -> i64 {
+    let mut n: i64 = 0;
+    while load_u8(s + n) != 0 { n = n + 1; }
+    WriteFile(h, s, n, io, 0);
+    let nl: *u8 = VirtualAlloc(0, 4, 0x3000, 4);
+    store_u8(nl, 13); store_u8(nl + 1, 10);
+    WriteFile(h, nl, 2, io, 0);
+    return 0;
+}
+
+fn main() -> i64 {
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let crt: i64 = LoadLibraryA("msvcrt.dll");
+    let fn_gsh: i64 = GetProcAddress(k32, "GetStdHandle");
+    let fn_sys: i64 = GetProcAddress(crt, "system");
+    let h_out: i64 = call_win(fn_gsh, 0 - 11, 0, 0, 0);
+    let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+
+    print_ln(h_out, "====================================================", io);
+    print_ln(h_out, "  G.O.U.L. v1.0.0 - Instalador Rapido (GEARS.)", io);
+    print_ln(h_out, "====================================================", io);
+    print_ln(h_out, "[1/3] Baixando e instalando G.O.U.L. em C:\GOUL ...", io);
+
+    let rc1: i64 = call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command New-Item -ItemType Directory -Path 'C:\GOUL\std' -Force | Out-Null; $z = Join-Path $env:TEMP 'GOUL_v1.0.0_win64.zip'; Invoke-WebRequest -UseBasicParsing 'https://github.com/gearsbr/G.O.U.L/releases/download/v1.0.0/GOUL_v1.0.0_win64.zip' -OutFile $z; Expand-Archive -Path $z -DestinationPath 'C:\GOUL' -Force; Remove-Item $z -Force", 0, 0, 0);
+    if rc1 != 0 {
+        print_ln(h_out, "[ERRO] Falha ao baixar o pacote. Verifique sua conexao com a internet.", io);
+        call_win(fn_sys, "pause", 0, 0, 0);
+        return 1;
+    }
+
+    print_ln(h_out, "[2/3] Configurando PATH do usuario ...", io);
+    call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command $p = [Environment]::GetEnvironmentVariable('Path','User'); if ($p -notlike '*C:\GOUL*') { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';C:\GOUL'), 'User') }", 0, 0, 0);
+
+    print_ln(h_out, "[3/3] Associando extensao .gu no Windows ...", io);
+    call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command New-Item -Path 'HKCU:\Software\Classes\.gu' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\Software\Classes\.gu' -Name '(default)' -Value 'GOULFile'; New-Item -Path 'HKCU:\Software\Classes\GOULFile\shell\open\command' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\Software\Classes\GOULFile' -Name '(default)' -Value 'G.O.U.L. Source File'; $q = [char]34; Set-ItemProperty -Path 'HKCU:\Software\Classes\GOULFile\shell\open\command' -Name '(default)' -Value ($q + 'C:\GOUL\goul.exe' + $q + ' ' + $q + '%1' + $q)", 0, 0, 0);
+
+    print_ln(h_out, "", io);
+    print_ln(h_out, "[OK] G.O.U.L. v1.0.0 instalado com sucesso em C:\GOUL!", io);
+    print_ln(h_out, "Reabra o terminal e digite 'goul' para abrir o console interativo.", io);
+    call_win(fn_sys, "pause", 0, 0, 0);
+    return 0;
+}
