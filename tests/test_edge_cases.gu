@@ -1,0 +1,54 @@
+// G.O.U.L. Edge Cases & Regression Test
+// Covers: boundary arithmetic, negative numbers, hex literals, null-pointer guards,
+// string literal bytes/length, memory allocation boundaries, and deep recursion.
+
+extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
+
+fn sum_rec(n: i64) -> i64 {
+    if n <= 0 { return 0; }
+    return n + sum_rec(n - 1);
+}
+
+fn safe_read_u8(ptr: *u8, fallback: i64) -> i64 {
+    if ptr == 0 { return fallback; }
+    return load_u8(ptr);
+}
+
+fn str_len(s: *u8) -> i64 {
+    if s == 0 { return 0; }
+    let mut n: i64 = 0;
+    while load_u8(s + n) != 0 { n = n + 1; }
+    return n;
+}
+
+fn main() -> i64 {
+    // 1. Boundary arithmetic (negatives, div, mod, hex)
+    let neg: i64 = 0 - 100;
+    let pos: i64 = neg + 142; // 42
+    if pos != 42 { return 1; }
+    if (1000 / 33) != 30 { return 2; }
+    if (1000 % 33) != 10 { return 3; }
+    if 0xFF != 255 { return 4; }
+
+    // 2. Null-pointer guard
+    let null_p: *u8 = 0;
+    if safe_read_u8(null_p, 99) != 99 { return 5; }
+
+    // 3. String literal length & character boundaries
+    let s: *u8 = "G.O.U.L./v1.0";
+    if str_len(s) != 13 { return 6; }
+    if load_u8(s) != 71 { return 7; } // 'G'
+
+    // 4. Memory boundary (64 KB allocation, first and last byte)
+    let mem: *u8 = VirtualAlloc(0, 65536, 0x3000, 4);
+    if mem == 0 { return 8; }
+    store_u8(mem, 0x5A);
+    store_u8(mem + 65535, 0xA5);
+    if load_u8(mem) != 0x5A { return 9; }
+    if load_u8(mem + 65535) != 0xA5 { return 10; }
+
+    // 5. Stack depth / recursion (sum 1..100 = 5050)
+    if sum_rec(100) != 5050 { return 11; }
+
+    return 42;
+}

@@ -1,15 +1,15 @@
-﻿# G.O.U.L. Automated Regression & Determinism Suite (100% Native .gl Direct Runner)
-$ErrorActionPreference = "Stop"
+# G.O.U.L. Automated Regression, Edge-Case & Determinism Suite (100% Native .gu)
+$ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
 $pass = 0
-$total = 6
+$total = 11
 
 function Run-DirectTest($name, $src, $expected) {
     & .\bin\goul.exe $src
     if ($LASTEXITCODE -eq $expected) {
-        Write-Host "[PASS] $name -> exit code $LASTEXITCODE (direct .gl, no .exe)"
+        Write-Host "[PASS] $name -> exit code $LASTEXITCODE (direct .gu, no .exe)"
         return 1
     } else {
         Write-Host "[FAIL] $name -> got $LASTEXITCODE, expected $expected"
@@ -17,23 +17,40 @@ function Run-DirectTest($name, $src, $expected) {
     }
 }
 
-$pass += Run-DirectTest "Core0 (VirtualAlloc + while + if/else + load/store)" "stage0\test_core0.gl" 47
-$pass += Run-DirectTest "Geometria v1.1 (struct Vec3 + arr[i] + f64 SSE2)" "stage1\test_geom.gl" 32
-$pass += Run-DirectTest "v1.3 (Recursao + Escopo Lexico + 45 Locais)" "tests\test_v13_scope_frame.gl" 49
-$pass += Run-DirectTest "goul_std v2.1 (Arena + Paths + Strings + RNG + Units)" "std\goul_std.gl" 42
+function Run-NegativeTest($name, $code, $expectedPattern) {
+    $tmpSrc = "tests\_neg_tmp.gu"
+    $tmpExe = "tests\_neg_tmp.exe"
+    Set-Content -Path $tmpSrc -Value $code -Encoding Ascii
+    $out = (& .\bin\goul.exe $tmpSrc $tmpExe 2>&1) -join "`n"
+    $ec = $LASTEXITCODE
+    Remove-Item $tmpSrc, $tmpExe -Force -ErrorAction SilentlyContinue
+    if ($ec -ne 0 -and $out -match "\[G\.O\.U\.L\. ERROR\]" -and $out -match $expectedPattern) {
+        Write-Host "[PASS] $name -> rejected cleanly (exit=$ec)"
+        return 1
+    } else {
+        Write-Host "[FAIL] $name -> exit=$ec, output=$out"
+        return 0
+    }
+}
 
-# Test 5: Hangman direct .gl execution (multi-char line draining "escola")
-$hangOut = ("escola`n1`nA`na`nm`ni`ng`no`ns`n" | .\bin\goul.exe examples\hangman.gl) -join "`n"
+# Core & Regression Suite (Tests 1-7)
+$pass += Run-DirectTest "Core0 (VirtualAlloc + while + if/else + load/store)" "stage0\test_core0.gu" 47
+$pass += Run-DirectTest "Geometria v1.1 (struct Vec3 + arr[i] + f64 SSE2)" "stage1\test_geom.gu" 32
+$pass += Run-DirectTest "v1.3 (Recursao + Escopo Lexico + 45 Locais)" "tests\test_v13_scope_frame.gu" 49
+$pass += Run-DirectTest "goul_std v2.1 (Arena + Paths + Strings + RNG + Units)" "std\goul_std.gu" 42
+
+# Test 5: Hangman direct .gu execution (multi-char line draining "escola")
+$hangOut = ("escola`n1`nA`na`nm`ni`ng`no`ns`n" | .\bin\goul.exe examples\hangman.gu) -join "`n"
 if ($LASTEXITCODE -eq 0 -and $hangOut -match "Digite apenas UMA letra" -and $hangOut -match "Parabens, voce venceu! Palavra: amigos") {
-    Write-Output "[PASS] Hangman (Direct .gl + Line-drain 'escola' + Arena) -> exit code 0"
+    Write-Output "[PASS] Hangman (Direct .gu + Line-drain 'escola' + Arena) -> exit code 0"
     $pass += 1
 } else {
     Write-Output "[FAIL] Hangman test failed (exit=$LASTEXITCODE)"
 }
 
 # Test 6: Bit-for-bit SHA-256 self-hosting determinism (stage2 == stage3)
-.\bin\goul.exe stage1\stage1.gl tests\stage2_det.exe
-.\tests\stage2_det.exe stage1\stage1.gl tests\stage3_det.exe
+.\bin\goul.exe stage1\stage1.gu tests\stage2_det.exe
+.\tests\stage2_det.exe stage1\stage1.gu tests\stage3_det.exe
 $h2 = (Get-FileHash tests\stage2_det.exe -Algorithm SHA256).Hash
 $h3 = (Get-FileHash tests\stage3_det.exe -Algorithm SHA256).Hash
 Remove-Item tests\stage2_det.exe, tests\stage3_det.exe -Force -ErrorAction SilentlyContinue
@@ -44,7 +61,21 @@ if ($h2 -eq $h3) {
     Write-Output "[FAIL] Determinism mismatch: $h2 vs $h3"
 }
 
+# Test 7: Edge cases (arithmetic, null-ptr guard, strings, 64KB mem, recursion depth)
+$pass += Run-DirectTest "Edge Cases (Null-Ptr + 64KB Mem + Recursion + Arithmetic)" "tests\test_edge_cases.gu" 42
+
+# Test 8: Multi-file relative import + goul_std deduplication
+Set-Content -Path "tests\_mod_h.gu" -Value "fn mod_add(a: i64, b: i64) -> i64 { return a + b; }" -Encoding Ascii
+Set-Content -Path "tests\_mod_m.gu" -Value "import _mod_h;`nimport _mod_h;`nimport goul_std;`nimport goul_std;`nfn main() -> i64 { return mod_add(20, 22); }" -Encoding Ascii
+$pass += Run-DirectTest "Modules (Relative .gu + Dedup Include Guard)" "tests\_mod_m.gu" 42
+Remove-Item "tests\_mod_h.gu", "tests\_mod_m.gu" -Force -ErrorAction SilentlyContinue
+
+# Negative Tests (Tests 9-11): Invalid code MUST be rejected with file:line:col
+$pass += Run-NegativeTest "Negative: Missing semicolon" "fn main() -> i64 {`n    let x: i64 = 10`n    return x;`n}" "Expected ';'"
+$pass += Run-NegativeTest "Negative: Unterminated string" "fn main() -> i64 {`n    let s: *u8 = `"unterminated;`n    return 0;`n}" "Unterminated string literal"
+$pass += Run-NegativeTest "Negative: Duplicate function symbol" "fn f() -> i64 { return 1; }`nfn f() -> i64 { return 2; }`nfn main() -> i64 { return f(); }" "Duplicate function definition"
+
 Pop-Location
 Write-Output ""
-Write-Output "=== SUITE G.O.U.L. v2.2 (.gl): $pass/$total TESTES PASSARAM ==="
+Write-Output "=== SUITE G.O.U.L. v2.2 (.gu): $pass/$total TESTES PASSARAM ==="
 if ($pass -ne $total) { exit 1 }

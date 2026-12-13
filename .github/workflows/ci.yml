@@ -1,0 +1,19 @@
+name: G.O.U.L. CI (Regression & SHA-256 Determinism)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-win64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run G.O.U.L. Regression, Edge-Case & Determinism Suite
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File .\tests\run_tests.ps1
