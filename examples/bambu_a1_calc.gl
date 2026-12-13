@@ -1,0 +1,25 @@
+// Exemplo real em G.O.U.L. v0.1 — Cálculo de trajetória para Bambu Lab A1
+
+fn tempo_segmento(distancia: mm, velocidade: mm_s) -> sec {
+    return distancia / velocidade;
+}
+
+fn main() -> i32 {
+    let altura_camada = 0.20mm;      // inferido como mm
+    let velocidade_a1 = 180.0mm_s;   // inferido como mm_s
+    let temp_bico = 215.0deg_c;      // inferido como deg_c
+
+    arena camada_0 {
+        let p0 = vec3(10.0mm, 10.0mm, altura_camada);
+        let dx = p0.x + 25.0mm;
+        let dt = tempo_segmento(dx, velocidade_a1); // inferido como sec
+        if dt > 0.0sec {
+            return 0;
+        }
+    }
+
+    if temp_bico > 300.0deg_c {
+        return 1;
+    }
+    return 0;
+}

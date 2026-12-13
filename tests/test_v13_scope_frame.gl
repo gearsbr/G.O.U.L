@@ -1,0 +1,36 @@
+// G.O.U.L. (GEARS. Operational & Universal Language)
+// Copyright (c) 2026 Gabriel Rossi Pereira / GEARS. Corporation.
+// Teste de Regressão: Recursão + Escopo Léxico por Bloco + 45 Variáveis Locais
+
+fn fib(n: i64) -> i64 {
+    if n <= 1 { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn test_45_locals() -> i64 {
+    let a1: i64 = 1;  let a2: i64 = 1;  let a3: i64 = 1;  let a4: i64 = 1;  let a5: i64 = 1;
+    let a6: i64 = 1;  let a7: i64 = 1;  let a8: i64 = 1;  let a9: i64 = 1;  let a10: i64 = 1;
+    let a11: i64 = 1; let a12: i64 = 1; let a13: i64 = 1; let a14: i64 = 1; let a15: i64 = 1;
+    let a16: i64 = 1; let a17: i64 = 1; let a18: i64 = 1; let a19: i64 = 1; let a20: i64 = 1;
+    let a21: i64 = 1; let a22: i64 = 1; let a23: i64 = 1; let a24: i64 = 1; let a25: i64 = 1;
+    let a26: i64 = 1; let a27: i64 = 1; let a28: i64 = 1; let a29: i64 = 1; let a30: i64 = 1;
+    let a31: i64 = 1; let a32: i64 = 1; let a33: i64 = 1; let a34: i64 = 1; let a35: i64 = 1;
+    let a36: i64 = 1; let a37: i64 = 1; let a38: i64 = 1; let a39: i64 = 1; let a40: i64 = 1;
+    let a41: i64 = 1; let a42: i64 = 1; let a43: i64 = 1; let a44: i64 = 1; let a45: i64 = 1;
+    return a1 + a10 + a20 + a30 + a40 + a45;
+}
+
+fn main() -> i64 {
+    let mut sum: i64 = 0;
+    // Dois blocos sequenciais com a MESMA variável local 'x' (testa escopo léxico!)
+    if 1 == 1 {
+        let x: i64 = 10;
+        sum = sum + x;
+    }
+    if 1 == 1 {
+        let x: i64 = 20;
+        sum = sum + x;
+    }
+    // sum = 30, fib(7) = 13, test_45_locals() = 6 -> total = 49
+    return sum + fib(7) + test_45_locals();
+}

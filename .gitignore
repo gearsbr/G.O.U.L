@@ -1,0 +1,17 @@
+# Binários intermediários e artefatos de build
+bin/goulc_*.exe
+stage0/*.exe
+stage1/*.exe
+std/*.exe
+tests/*.exe
+tests/*.bin
+tests/*.elf
+examples/*.exe
+
+# Pacotes de registro INPI (mantidos apenas localmente)
+releases/
+
+# Arquivos temporários
+*.tmp
+*.log
+input.gl

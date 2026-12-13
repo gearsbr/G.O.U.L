@@ -1,0 +1,42 @@
+// G.O.U.L. (GEARS. Operational & Universal Language)
+// Ecossistema: GEARS. Corporation | GEARS. Atom (Light Atom OS) | G. Studio
+// Copyright (c) 2026 Gabriel Rossi Pereira / GEARS. Corporation. Todos os direitos reservados.
+
+// Teste oficial da Fase 1B (Core0) — G.O.U.L. compilado por stage0.exe (x86-64 puro)
+// Exercita: extern "win64" (VirtualAlloc), funções com múltiplos parâmetros,
+//           while, if/else, hex 0x..., load_u8/store_u8 e load_i64/store_i64.
+
+extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
+
+fn soma_ate(n: i64) -> i64 {
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while i <= n {
+        if i != 3 {
+            acc = acc + i;
+        } else {
+            acc = acc + 10;
+        }
+        i = i + 1;
+    }
+    return acc;
+}
+
+fn main() -> i64 {
+    // Aloca 4096 bytes reais via kernel32.dll!VirtualAlloc
+    let buf: *u8 = VirtualAlloc(0, 0x1000, 0x3000, 4);
+
+    // Escreve e lê bytes via load_u8 / store_u8
+    store_u8(buf, 20);
+    store_u8(buf + 1, 5);
+    let b0: i64 = load_u8(buf);
+    let b1: i64 = load_u8(buf + 1);
+
+    // Escreve e lê i64 via load_i64 / store_i64
+    store_i64(buf + 8, soma_ate(5));
+    let s: i64 = load_i64(buf + 8);
+
+    // soma_ate(5) = 0 + 1 + 2 + 10 + 4 + 5 = 22
+    // b0 + b1 + s = 20 + 5 + 22 = 47
+    return b0 + b1 + s;
+}

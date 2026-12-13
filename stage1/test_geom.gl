@@ -1,0 +1,42 @@
+// G.O.U.L. (GEARS. Operational & Universal Language)
+// Ecossistema: GEARS. Corporation | GEARS. Atom (Light Atom OS) | G. Studio
+// Copyright (c) 2026 Gabriel Rossi Pereira / GEARS. Corporation. Todos os direitos reservados.
+//
+// Teste v1.1 — struct Vec3 + Arrays arr[i] + Ponto Flutuante f64 (SSE2)
+
+extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
+
+struct Vec3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+fn dot(a: *u8, b: *u8) -> f64 {
+    let px: f64 = fmul(a.x, b.x);
+    let py: f64 = fmul(a.y, b.y);
+    let pz: f64 = fmul(a.z, b.z);
+    return fadd(fadd(px, py), pz);
+}
+
+fn main() -> i64 {
+    let a: *u8 = VirtualAlloc(0, 24, 0x3000, 4);
+    let b: *u8 = VirtualAlloc(0, 24, 0x3000, 4);
+    let arr: *i64 = VirtualAlloc(0, 64, 0x3000, 4);
+
+    a.x = 2.0;
+    a.y = 3.0;
+    a.z = 4.0;
+
+    b.x = 1.5;
+    b.y = 2.0;
+    b.z = 5.25;
+
+    // dot(a, b) = (2.0 * 1.5) + (3.0 * 2.0) + (4.0 * 5.25) = 3.0 + 6.0 + 21.0 = 30.0
+    let d: f64 = dot(a, b);
+    arr[0] = f_to_i64(d);
+    arr[1] = 2;
+
+    // 30 + 2 = 32
+    return arr[0] + arr[1];
+}

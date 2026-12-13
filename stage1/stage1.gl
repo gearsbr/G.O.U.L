@@ -1,0 +1,1401 @@
+// G.O.U.L. (GEARS. Operational & Universal Language)
+// Ecossistema: GEARS. Corporation | GEARS. Atom (Light Atom OS) | G. Studio
+// Copyright (c) 2026 Gabriel Rossi Pereira / GEARS. Corporation. Todos os direitos reservados.
+
+// =============================================================================
+// G.O.U.L. Stage 1 — Compilador Self-Hosted (escrito 100% em G.O.U.L.)
+// Compila código .goul (Core0) diretamente para executável PE64 Windows x86-64.
+// =============================================================================
+
+extern "win64" fn GetCommandLineA() -> *u8;
+extern "win64" fn CreateFileA(name: *u8, access: i64, share: i64, sec: i64, disp: i64, flags: i64, tmpl: i64) -> i64;
+extern "win64" fn GetFileSizeEx(h: i64, out_sz: *i64) -> i64;
+extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
+extern "win64" fn ReadFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
+extern "win64" fn WriteFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
+extern "win64" fn CloseHandle(h: i64) -> i64;
+extern "win64" fn ExitProcess(code: i64) -> i64;
+extern "win64" fn LoadLibraryA(name: *u8) -> i64;
+extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
+
+// -----------------------------------------------------------------------------
+// Layout de Contexto Global `ctx` (256 bytes):
+//   [0]   src_ptr       [8]   src_pos      [16]  tok_kind     [24]  tok_val
+//   [32]  text_buf      [40]  text_len     [48]  rdata_buf    [56]  rdata_len
+//   [64]  fn_tbl        [72]  fn_cnt       [80]  fix_tbl      [88]  fix_cnt
+//   [96]  loc_tbl       [104] loc_cnt      [112] ret_tbl      [120] ret_cnt
+//   [128] iat_rva_tbl (8 * 8B = 64B: ExitProcess, CreateFileA, GetFileSizeEx,
+//                      VirtualAlloc, ReadFile, WriteFile, CloseHandle, GetCommandLineA)
+//   [192] fld_tbl (struct fields: hash -> offset)  [200] fld_cnt
+//   [208] tok_scale (escala decimal para literais f64, ex: 100 para 3.14)
+//   [216] max_loc_cnt (máximo de variáveis locais na função atual -> frame dinâmico)
+//   [224] cur_line  [232] cur_col  (diagnóstico de linha/coluna no Lexer)
+//   [256] target_mode (0=win64 PE64, 1=linux64 ELF64, 2=atom-os Flat Binary)
+// -----------------------------------------------------------------------------
+
+fn emit_b(ctx: *u8, b: i64) -> i64 {
+    let buf: i64 = load_i64(ctx + 32);
+    let len: i64 = load_i64(ctx + 40);
+    store_u8(buf + len, b);
+    store_i64(ctx + 40, len + 1);
+    return len;
+}
+
+fn emit_d(ctx: *u8, v: i64) -> i64 {
+    let mut u: i64 = v;
+    if u < 0 { u = u + 0x100000000; }
+    let pos: i64 = emit_b(ctx, u);
+    let v1: i64 = u / 256;
+    emit_b(ctx, v1);
+    let v2: i64 = v1 / 256;
+    emit_b(ctx, v2);
+    let v3: i64 = v2 / 256;
+    emit_b(ctx, v3);
+    return pos;
+}
+
+fn emit_q(ctx: *u8, v: i64) -> i64 {
+    let buf: i64 = load_i64(ctx + 32);
+    let len: i64 = load_i64(ctx + 40);
+    store_i64(buf + len, v);
+    store_i64(ctx + 40, len + 8);
+    return len;
+}
+
+fn patch_d(ctx: *u8, off: i64, v: i64) -> i64 {
+    let mut u: i64 = v;
+    if u < 0 { u = u + 0x100000000; }
+    let buf: i64 = load_i64(ctx + 32);
+    store_u8(buf + off, u);
+    let v1: i64 = u / 256;
+    store_u8(buf + off + 1, v1);
+    let v2: i64 = v1 / 256;
+    store_u8(buf + off + 2, v2);
+    let v3: i64 = v2 / 256;
+    store_u8(buf + off + 3, v3);
+    return 0;
+}
+
+fn put_u16(buf: *u8, off: i64, v: i64) -> i64 {
+    store_u8(buf + off, v);
+    store_u8(buf + off + 1, v / 256);
+    return 0;
+}
+
+fn put_u32(buf: *u8, off: i64, v: i64) -> i64 {
+    store_u8(buf + off, v);
+    let v1: i64 = v / 256;
+    store_u8(buf + off + 1, v1);
+    let v2: i64 = v1 / 256;
+    store_u8(buf + off + 2, v2);
+    let v3: i64 = v2 / 256;
+    store_u8(buf + off + 3, v3);
+    return 0;
+}
+
+fn copy_str(dst: *u8, off: i64, s: *u8) -> i64 {
+    let mut i: i64 = 0;
+    let mut c: i64 = load_u8(s);
+    while c != 0 {
+        store_u8(dst + off + i, c);
+        i = i + 1;
+        c = load_u8(s + i);
+    }
+    store_u8(dst + off + i, 0);
+    return i + 1;
+}
+
+// Hash djb2 determinístico (usado para palavras-chave, funções e variáveis)
+fn hash_str(s: *u8) -> i64 {
+    let mut h: i64 = 5381;
+    let mut i: i64 = 0;
+    let mut c: i64 = load_u8(s);
+    while c != 0 {
+        h = h * 33 + c;
+        i = i + 1;
+        c = load_u8(s + i);
+    }
+    return h;
+}
+
+// -----------------------------------------------------------------------------
+// Tabelas de Símbolos (Funções, Fixups, Locais)
+// -----------------------------------------------------------------------------
+fn add_fn(ctx: *u8, h: i64, off: i64) -> i64 {
+    let tbl: i64 = load_i64(ctx + 64);
+    let cnt: i64 = load_i64(ctx + 72);
+    store_i64(tbl + cnt * 16, h);
+    store_i64(tbl + cnt * 16 + 8, off);
+    store_i64(ctx + 72, cnt + 1);
+    return 0;
+}
+
+fn add_fixup(ctx: *u8, patch_off: i64, h: i64) -> i64 {
+    let tbl: i64 = load_i64(ctx + 80);
+    let cnt: i64 = load_i64(ctx + 88);
+    store_i64(tbl + cnt * 16, patch_off);
+    store_i64(tbl + cnt * 16 + 8, h);
+    store_i64(ctx + 88, cnt + 1);
+    return 0;
+}
+
+fn add_local(ctx: *u8, h: i64) -> i64 {
+    let tbl: i64 = load_i64(ctx + 96);
+    let cnt: i64 = load_i64(ctx + 104);
+    let disp: i64 = 0 - ((cnt + 1) * 8);
+    store_i64(tbl + cnt * 16, h);
+    store_i64(tbl + cnt * 16 + 8, disp);
+    let ncnt: i64 = cnt + 1;
+    store_i64(ctx + 104, ncnt);
+    if ncnt > load_i64(ctx + 216) {
+        store_i64(ctx + 216, ncnt);
+    }
+    return disp;
+}
+
+fn add_field(ctx: *u8, h: i64, off: i64) -> i64 {
+    let tbl: i64 = load_i64(ctx + 192);
+    let cnt: i64 = load_i64(ctx + 200);
+    store_i64(tbl + cnt * 16, h);
+    store_i64(tbl + cnt * 16 + 8, off);
+    store_i64(ctx + 200, cnt + 1);
+    return 0;
+}
+
+fn find_field(ctx: *u8, h: i64) -> i64 {
+    let tbl: i64 = load_i64(ctx + 192);
+    let cnt: i64 = load_i64(ctx + 200);
+    let mut i: i64 = 0;
+    while i < cnt {
+        if load_i64(tbl + i * 16) == h {
+            return load_i64(tbl + i * 16 + 8);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn find_local(ctx: *u8, h: i64) -> i64 {
+    let tbl: i64 = load_i64(ctx + 96);
+    let mut i: i64 = load_i64(ctx + 104) - 1;
+    while i >= 0 {
+        if load_i64(tbl + i * 16) == h {
+            return load_i64(tbl + i * 16 + 8);
+        }
+        i = i - 1;
+    }
+    return 0;
+}
+
+fn find_extern_iat(ctx: *u8, h: i64) -> i64 {
+    if h == hash_str("ExitProcess") { return load_i64(ctx + 128); }
+    if h == hash_str("CreateFileA") { return load_i64(ctx + 136); }
+    if h == hash_str("GetFileSizeEx") { return load_i64(ctx + 144); }
+    if h == hash_str("VirtualAlloc") { return load_i64(ctx + 152); }
+    if h == hash_str("ReadFile") { return load_i64(ctx + 160); }
+    if h == hash_str("WriteFile") { return load_i64(ctx + 168); }
+    if h == hash_str("CloseHandle") { return load_i64(ctx + 176); }
+    if h == hash_str("GetCommandLineA") { return load_i64(ctx + 184); }
+    if h == hash_str("LoadLibraryA") { return load_i64(ctx + 240); }
+    if h == hash_str("GetProcAddress") { return load_i64(ctx + 248); }
+    return 0;
+}
+
+fn resolve_fixups(ctx: *u8) -> i64 {
+    let ftbl: i64 = load_i64(ctx + 64);
+    let fcnt: i64 = load_i64(ctx + 72);
+    let xtbl: i64 = load_i64(ctx + 80);
+    let xcnt: i64 = load_i64(ctx + 88);
+    let mut i: i64 = 0;
+    while i < xcnt {
+        let poff: i64 = load_i64(xtbl + i * 16);
+        let fh: i64 = load_i64(xtbl + i * 16 + 8);
+        let mut j: i64 = 0;
+        while j < fcnt {
+            if load_i64(ftbl + j * 16) == fh {
+                let target: i64 = load_i64(ftbl + j * 16 + 8);
+                patch_d(ctx, poff, target - (poff + 4));
+                j = fcnt;
+            } else {
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Lexer Completo em G.O.U.L.
+// -----------------------------------------------------------------------------
+fn is_digit(c: i64) -> i64 {
+    if c >= 48 { if c <= 57 { return 1; } }
+    return 0;
+}
+
+fn is_alpha(c: i64) -> i64 {
+    if c == 95 { return 1; }
+    if c >= 65 { if c <= 90 { return 1; } }
+    if c >= 97 { if c <= 122 { return 1; } }
+    return 0;
+}
+
+fn hex_val(c: i64) -> i64 {
+    if c >= 48 { if c <= 57 { return c - 48; } }
+    if c >= 65 { if c <= 70 { return c - 55; } }
+    if c >= 97 { if c <= 102 { return c - 87; } }
+    return 0 - 1;
+}
+
+fn lex_next(ctx: *u8) -> i64 {
+    let src: i64 = load_i64(ctx);
+    let mut pos: i64 = load_i64(ctx + 8);
+
+    let mut skipping: i64 = 1;
+    while skipping == 1 {
+        let ch: i64 = load_u8(src + pos);
+        if ch == 0 {
+            store_i64(ctx + 8, pos);
+            store_i64(ctx + 16, 0);
+            store_i64(ctx + 24, 0);
+            return 0;
+        }
+        if ch <= 32 {
+            pos = pos + 1;
+        } else {
+            if ch == 47 {
+                if load_u8(src + pos + 1) == 47 {
+                    pos = pos + 2;
+                    let mut c2: i64 = load_u8(src + pos);
+                    while c2 != 0 {
+                        if c2 == 10 { c2 = 0; }
+                        else { pos = pos + 1; c2 = load_u8(src + pos); }
+                    }
+                } else { skipping = 0; }
+            } else { skipping = 0; }
+        }
+    }
+
+    let c0: i64 = load_u8(src + pos);
+
+    // String literal "..." -> grava em rdata_buf (RVA 0x20000 + offset)
+    if c0 == 34 {
+        pos = pos + 1;
+        let rbuf: i64 = load_i64(ctx + 48);
+        let mut rlen: i64 = load_i64(ctx + 56);
+        let str_rva: i64 = 0x20000 + rlen;
+        let mut sc: i64 = load_u8(src + pos);
+        while sc != 0 {
+            if sc == 34 {
+                pos = pos + 1;
+                sc = 0;
+            } else {
+                store_u8(rbuf + rlen, sc);
+                rlen = rlen + 1;
+                pos = pos + 1;
+                sc = load_u8(src + pos);
+            }
+        }
+        store_u8(rbuf + rlen, 0);
+        store_i64(ctx + 56, rlen + 1);
+        store_i64(ctx + 8, pos);
+        store_i64(ctx + 16, 3);
+        store_i64(ctx + 24, str_rva);
+        return 3;
+    }
+
+    // Inteiro decimal ou 0x... hex
+    if is_digit(c0) == 1 {
+        let mut val: i64 = 0;
+        if c0 == 48 {
+            if load_u8(src + pos + 1) == 120 {
+                pos = pos + 2;
+                let mut hv: i64 = hex_val(load_u8(src + pos));
+                while hv >= 0 {
+                    val = val * 16 + hv;
+                    pos = pos + 1;
+                    hv = hex_val(load_u8(src + pos));
+                }
+                store_i64(ctx + 8, pos);
+                store_i64(ctx + 16, 2);
+                store_i64(ctx + 24, val);
+                return 2;
+            }
+        }
+        let mut d: i64 = load_u8(src + pos);
+        while is_digit(d) == 1 {
+            val = val * 10 + (d - 48);
+            pos = pos + 1;
+            d = load_u8(src + pos);
+        }
+        // Verifica literal decimal f64 (ex: 3.14)
+        if d == 46 {
+            if is_digit(load_u8(src + pos + 1)) == 1 {
+                pos = pos + 1;
+                let mut scale: i64 = 1;
+                d = load_u8(src + pos);
+                while is_digit(d) == 1 {
+                    val = val * 10 + (d - 48);
+                    scale = scale * 10;
+                    pos = pos + 1;
+                    d = load_u8(src + pos);
+                }
+                store_i64(ctx + 8, pos);
+                store_i64(ctx + 16, 5);
+                store_i64(ctx + 24, val);
+                store_i64(ctx + 208, scale);
+                return 5;
+            }
+        }
+        store_i64(ctx + 8, pos);
+        store_i64(ctx + 16, 2);
+        store_i64(ctx + 24, val);
+        return 2;
+    }
+
+    // Identificador / Palavra-chave
+    if is_alpha(c0) == 1 {
+        let mut h: i64 = 5381;
+        let mut ch: i64 = load_u8(src + pos);
+        let mut ok: i64 = 1;
+        while ok == 1 {
+            if is_alpha(ch) == 1 {
+                h = h * 33 + ch;
+                pos = pos + 1;
+                ch = load_u8(src + pos);
+            } else {
+                if is_digit(ch) == 1 {
+                    h = h * 33 + ch;
+                    pos = pos + 1;
+                    ch = load_u8(src + pos);
+                } else { ok = 0; }
+            }
+        }
+        store_i64(ctx + 8, pos);
+        store_i64(ctx + 16, 1);
+        store_i64(ctx + 24, h);
+        return 1;
+    }
+
+    // Operadores de 2 chars: == != <= >= ->
+    let c1: i64 = load_u8(src + pos + 1);
+    let mut sym: i64 = c0;
+    pos = pos + 1;
+    if c1 == 61 {
+        if c0 == 61 { sym = 0x3D3D; pos = pos + 1; }
+        if c0 == 33 { sym = 0x213D; pos = pos + 1; }
+        if c0 == 60 { sym = 0x3C3D; pos = pos + 1; }
+        if c0 == 62 { sym = 0x3E3D; pos = pos + 1; }
+    }
+    if c0 == 45 {
+        if c1 == 62 { sym = 0x2D3E; pos = pos + 1; }
+    }
+    store_i64(ctx + 8, pos);
+    store_i64(ctx + 16, 4);
+    store_i64(ctx + 24, sym);
+    return 4;
+}
+
+// -----------------------------------------------------------------------------
+// Parser & Codegen x86-64 em G.O.U.L.
+// -----------------------------------------------------------------------------
+fn is_sym(ctx: *u8, ch: i64) -> i64 {
+    if load_i64(ctx + 16) == 4 {
+        if load_i64(ctx + 24) == ch { return 1; }
+    }
+    return 0;
+}
+
+fn skip_type(ctx: *u8) -> i64 {
+    if is_sym(ctx, 42) == 1 { lex_next(ctx); }
+    if load_i64(ctx + 16) == 1 { lex_next(ctx); }
+    return 0;
+}
+
+fn parse_primary(ctx: *u8) -> i64 {
+    let tk: i64 = load_i64(ctx + 16);
+    let tv: i64 = load_i64(ctx + 24);
+
+    // INT -> mov rax, imm64
+    if tk == 2 {
+        emit_b(ctx, 0x48); emit_b(ctx, 0xB8); emit_q(ctx, tv);
+        lex_next(ctx);
+        return 0;
+    }
+
+    // F64 literal (ex: 3.14) -> cvtsi2sd xmm0, val; cvtsi2sd xmm1, scale; divsd xmm0, xmm1; movq rax, xmm0
+    if tk == 5 {
+        let sc: i64 = load_i64(ctx + 208);
+        emit_b(ctx, 0x48); emit_b(ctx, 0xB8); emit_q(ctx, tv);
+        emit_b(ctx, 0xF2); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x2A); emit_b(ctx, 0xC0);
+        emit_b(ctx, 0x48); emit_b(ctx, 0xB8); emit_q(ctx, sc);
+        emit_b(ctx, 0xF2); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x2A); emit_b(ctx, 0xC8);
+        emit_b(ctx, 0xF2); emit_b(ctx, 0x0F); emit_b(ctx, 0x5E); emit_b(ctx, 0xC1);
+        emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x7E); emit_b(ctx, 0xC0);
+        lex_next(ctx);
+        return 0;
+    }
+
+    // STR -> lea rax, [rip + (rva - (0x1000 + text_len + 4))]
+    if tk == 3 {
+        emit_b(ctx, 0x48); emit_b(ctx, 0x8D); emit_b(ctx, 0x05);
+        let cur: i64 = load_i64(ctx + 40);
+        emit_d(ctx, tv - (0x1000 + cur + 4));
+        lex_next(ctx);
+        return 0;
+    }
+
+    // '(' expr ')'
+    if tk == 4 {
+        if tv == 40 {
+            lex_next(ctx);
+            parse_expr(ctx);
+            lex_next(ctx);
+            return 0;
+        }
+    }
+
+    // IDENT ou CALL
+    lex_next(ctx);
+    if load_i64(ctx + 16) == 4 {
+        if load_i64(ctx + 24) == 40 {
+            // fn_ptr(nome) -> lea rax, [rip + rel32] apontando para a função G.O.U.L.
+            if tv == hash_str("fn_ptr") {
+                lex_next(ctx); // nome da função
+                let fhash: i64 = load_i64(ctx + 24);
+                lex_next(ctx); // ')'
+                lex_next(ctx); // próximo token
+                emit_b(ctx, 0x48); emit_b(ctx, 0x8D); emit_b(ctx, 0x05);
+                add_fixup(ctx, load_i64(ctx + 40), fhash);
+                emit_d(ctx, 0);
+                return 0;
+            }
+            // sizeof(Tipo) -> avaliado em tempo de compilação (Constant Folding)
+            if tv == hash_str("sizeof") {
+                lex_next(ctx); // nome do tipo
+                let th: i64 = load_i64(ctx + 24);
+                let mut sz_t: i64 = 8;
+                if th == hash_str("u8") { sz_t = 1; }
+                if th == hash_str("i8") { sz_t = 1; }
+                if th == hash_str("bool") { sz_t = 1; }
+                if th == hash_str("u16") { sz_t = 2; }
+                if th == hash_str("i16") { sz_t = 2; }
+                if th == hash_str("u32") { sz_t = 4; }
+                if th == hash_str("i32") { sz_t = 4; }
+                if th == hash_str("f32") { sz_t = 4; }
+                if th == hash_str("Vec3") { sz_t = 24; }
+                lex_next(ctx); // ')'
+                lex_next(ctx);
+                emit_b(ctx, 0x48); emit_b(ctx, 0xB8); emit_q(ctx, sz_t);
+                return 0;
+            }
+            lex_next(ctx);
+            let mut argc: i64 = 0;
+            while is_sym(ctx, 40 + 1) == 0 {
+                parse_expr(ctx);
+                emit_b(ctx, 0x50); // push rax
+                argc = argc + 1;
+                if is_sym(ctx, 43 + 1) == 1 { lex_next(ctx); }
+            }
+            lex_next(ctx); // ')'
+
+            // Desempilha args 10..5 -> [rsp+0x48..0x20], 4..1 -> r9..rcx
+            if argc >= 10 { emit_b(ctx, 0x58); emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x84); emit_b(ctx, 0x24); emit_d(ctx, 0x90); }
+            if argc >= 9  { emit_b(ctx, 0x58); emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x84); emit_b(ctx, 0x24); emit_d(ctx, 0x80); }
+            if argc >= 8  { emit_b(ctx, 0x58); emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x44); emit_b(ctx, 0x24); emit_b(ctx, 0x70); }
+            if argc >= 7  { emit_b(ctx, 0x58); emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x44); emit_b(ctx, 0x24); emit_b(ctx, 0x60); }
+            if argc >= 6  { emit_b(ctx, 0x58); emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x44); emit_b(ctx, 0x24); emit_b(ctx, 0x50); }
+            if argc >= 5  { emit_b(ctx, 0x58); emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x44); emit_b(ctx, 0x24); emit_b(ctx, 0x40); }
+            if argc >= 4 { emit_b(ctx, 0x41); emit_b(ctx, 0x59); }
+            if argc >= 3 { emit_b(ctx, 0x41); emit_b(ctx, 0x58); }
+            if argc >= 2 { emit_b(ctx, 0x5A); }
+            if argc >= 1 { emit_b(ctx, 0x59); }
+
+            // Intrínsecas de memória e SSE2 f64
+            if tv == hash_str("load_u8") { emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0x01); return 0; }
+            if tv == hash_str("store_u8") { emit_b(ctx, 0x88); emit_b(ctx, 0x11); return 0; }
+            if tv == hash_str("load_i64") { emit_b(ctx, 0x48); emit_b(ctx, 0x8B); emit_b(ctx, 0x01); return 0; }
+            if tv == hash_str("store_i64") { emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x11); return 0; }
+            // fadd(a, b): movq xmm0, rcx; movq xmm1, rdx; addsd xmm0, xmm1; movq rax, xmm0
+            if tv == hash_str("fadd") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xCA);
+                emit_b(ctx, 0xF2); emit_b(ctx, 0x0F); emit_b(ctx, 0x58); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x7E); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("fsub") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xCA);
+                emit_b(ctx, 0xF2); emit_b(ctx, 0x0F); emit_b(ctx, 0x5C); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x7E); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("fmul") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xCA);
+                emit_b(ctx, 0xF2); emit_b(ctx, 0x0F); emit_b(ctx, 0x59); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x7E); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("fdiv") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xCA);
+                emit_b(ctx, 0xF2); emit_b(ctx, 0x0F); emit_b(ctx, 0x5E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x7E); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("f_to_i64") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0xF2); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x2C); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("sqrt_f64") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0xF2); emit_b(ctx, 0x0F); emit_b(ctx, 0x51); emit_b(ctx, 0xC0);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x7E); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("load_f32_as_f64") {
+                emit_b(ctx, 0xF3); emit_b(ctx, 0x0F); emit_b(ctx, 0x10); emit_b(ctx, 0x01);
+                emit_b(ctx, 0xF3); emit_b(ctx, 0x0F); emit_b(ctx, 0x5A); emit_b(ctx, 0xC0);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x7E); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("flt") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xCA);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x0F); emit_b(ctx, 0x2E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x0F); emit_b(ctx, 0x92); emit_b(ctx, 0xC0);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("fle") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xCA);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x0F); emit_b(ctx, 0x2E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x0F); emit_b(ctx, 0x96); emit_b(ctx, 0xC0);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("fgt") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xCA);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x0F); emit_b(ctx, 0x2E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x0F); emit_b(ctx, 0x97); emit_b(ctx, 0xC0);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            if tv == hash_str("fge") {
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0x6E); emit_b(ctx, 0xCA);
+                emit_b(ctx, 0x66); emit_b(ctx, 0x0F); emit_b(ctx, 0x2E); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x0F); emit_b(ctx, 0x93); emit_b(ctx, 0xC0);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+                return 0;
+            }
+            // call_win(fn_ptr, a0, a1, a2, a3, [a4..a8]):
+            // rcx=fn_ptr, rdx=a0, r8=a1, r9=a2, [rsp+0x20]=a3, [rsp+0x28]=a4, ..., [rsp+0x48]=a8
+            if tv == hash_str("call_win") {
+                emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0xC8);             // mov rax, rcx (fn_ptr)
+                emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0xD1);             // mov rcx, rdx (a0)
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0xC2);             // mov rdx, r8  (a1)
+                emit_b(ctx, 0x4D); emit_b(ctx, 0x89); emit_b(ctx, 0xC8);             // mov r8, r9   (a2)
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x8B); emit_b(ctx, 0x4C); emit_b(ctx, 0x24); emit_b(ctx, 0x20); // mov r9, [rsp+0x20] (a3)
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x8B); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x28); // mov r10, [rsp+0x28] (a4)
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x20); // mov [rsp+0x20], r10
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x8B); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x30); // mov r10, [rsp+0x30] (a5)
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x28); // mov [rsp+0x28], r10
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x8B); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x38); // mov r10, [rsp+0x38] (a6)
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x30); // mov [rsp+0x30], r10
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x8B); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x40); // mov r10, [rsp+0x40] (a7)
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x38); // mov [rsp+0x38], r10
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x8B); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x48); // mov r10, [rsp+0x48] (a8)
+                emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x54); emit_b(ctx, 0x24); emit_b(ctx, 0x40); // mov [rsp+0x40], r10
+                emit_b(ctx, 0xFF); emit_b(ctx, 0xD0);                                // call rax
+                return 0;
+            }
+
+            // extern "win64"
+            let iat: i64 = find_extern_iat(ctx, tv);
+            if iat != 0 {
+                emit_b(ctx, 0xFF); emit_b(ctx, 0x15);
+                let cur2: i64 = load_i64(ctx + 40);
+                emit_d(ctx, iat - (0x1000 + cur2 + 4));
+                return 0;
+            }
+
+            // Função local
+            emit_b(ctx, 0xE8);
+            let poff: i64 = load_i64(ctx + 40);
+            add_fixup(ctx, poff, tv);
+            emit_d(ctx, 0);
+            return 0;
+        }
+    }
+
+    // Variável local (com suporte a acesso de campo ptr.campo e indexação arr[i])
+    let disp: i64 = find_local(ctx, tv);
+    emit_b(ctx, 0x48); emit_b(ctx, 0x8B); emit_b(ctx, 0x85); emit_d(ctx, disp);
+    // Acesso a campo: ptr.campo
+    if is_sym(ctx, 46) == 1 {
+        lex_next(ctx);
+        let foff: i64 = find_field(ctx, load_i64(ctx + 24));
+        lex_next(ctx);
+        emit_b(ctx, 0x48); emit_b(ctx, 0x8B); emit_b(ctx, 0x80); emit_d(ctx, foff);
+        return 0;
+    }
+    // Indexação de array: arr[i] (elementos de 8 bytes: i64 / f64)
+    if is_sym(ctx, 91) == 1 {
+        emit_b(ctx, 0x50); // push base
+        lex_next(ctx);
+        parse_expr(ctx);   // idx em rax
+        lex_next(ctx);     // ']'
+        emit_b(ctx, 0x59); // pop base em rcx
+        emit_b(ctx, 0x48); emit_b(ctx, 0x8B); emit_b(ctx, 0x04); emit_b(ctx, 0xC1); // mov rax, [rcx + rax*8]
+        return 0;
+    }
+    return 0;
+}
+
+fn parse_mul(ctx: *u8) -> i64 {
+    parse_primary(ctx);
+    let mut looping: i64 = 1;
+    while looping == 1 {
+        if load_i64(ctx + 16) == 4 {
+            let op: i64 = load_i64(ctx + 24);
+            if op == 42 {
+                emit_b(ctx, 0x50); lex_next(ctx); parse_primary(ctx);
+                emit_b(ctx, 0x59); emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xAF); emit_b(ctx, 0xC1);
+            } else {
+                if op == 47 {
+                    emit_b(ctx, 0x50); lex_next(ctx); parse_primary(ctx);
+                    emit_b(ctx, 0x59); emit_b(ctx, 0x48); emit_b(ctx, 0x91); emit_b(ctx, 0x48); emit_b(ctx, 0x99);
+                    emit_b(ctx, 0x48); emit_b(ctx, 0xF7); emit_b(ctx, 0xF9);
+                } else {
+                    if op == 37 {
+                        emit_b(ctx, 0x50); lex_next(ctx); parse_primary(ctx);
+                        emit_b(ctx, 0x59); emit_b(ctx, 0x48); emit_b(ctx, 0x91); emit_b(ctx, 0x48); emit_b(ctx, 0x99);
+                        emit_b(ctx, 0x48); emit_b(ctx, 0xF7); emit_b(ctx, 0xF9);
+                        emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0xD0);
+                    } else { looping = 0; }
+                }
+            }
+        } else { looping = 0; }
+    }
+    return 0;
+}
+
+fn parse_add(ctx: *u8) -> i64 {
+    parse_mul(ctx);
+    let mut looping: i64 = 1;
+    while looping == 1 {
+        if load_i64(ctx + 16) == 4 {
+            let op: i64 = load_i64(ctx + 24);
+            if op == 43 {
+                emit_b(ctx, 0x50); lex_next(ctx); parse_mul(ctx);
+                emit_b(ctx, 0x59); emit_b(ctx, 0x48); emit_b(ctx, 0x01); emit_b(ctx, 0xC8);
+            } else {
+                if op == 45 {
+                    emit_b(ctx, 0x50); lex_next(ctx); parse_mul(ctx);
+                    emit_b(ctx, 0x59); emit_b(ctx, 0x48); emit_b(ctx, 0x28 + 1); emit_b(ctx, 0xC1);
+                    emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0xC8);
+                } else { looping = 0; }
+            }
+        } else { looping = 0; }
+    }
+    return 0;
+}
+
+fn emit_cmp_op(ctx: *u8, cc: i64) -> i64 {
+    emit_b(ctx, 0x59); emit_b(ctx, 0x48); emit_b(ctx, 0x39); emit_b(ctx, 0xC1);
+    emit_b(ctx, 0x0F); emit_b(ctx, cc); emit_b(ctx, 0xC0);
+    emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+    return 0;
+}
+
+fn parse_expr(ctx: *u8) -> i64 {
+    parse_add(ctx);
+    let mut looping: i64 = 1;
+    while looping == 1 {
+        if load_i64(ctx + 16) == 4 {
+            let op: i64 = load_i64(ctx + 24);
+            let mut cc: i64 = 0;
+            if op == 0x3D3D { cc = 0x94; }
+            if op == 0x213D { cc = 0x95; }
+            if op == 60     { cc = 0x9C; }
+            if op == 62     { cc = 0x9F; }
+            if op == 0x3C3D { cc = 0x9E; }
+            if op == 0x3E3D { cc = 0x9D; }
+            if cc != 0 {
+                emit_b(ctx, 0x50); lex_next(ctx); parse_add(ctx);
+                emit_cmp_op(ctx, cc);
+            } else { looping = 0; }
+        } else { looping = 0; }
+    }
+    return 0;
+}
+
+fn parse_stmt(ctx: *u8) -> i64 {
+    let tk: i64 = load_i64(ctx + 16);
+    let tv: i64 = load_i64(ctx + 24);
+
+    if tk == 1 {
+        // LET
+        if tv == hash_str("let") {
+            lex_next(ctx);
+            if load_i64(ctx + 24) == hash_str("mut") { lex_next(ctx); }
+            let disp: i64 = add_local(ctx, load_i64(ctx + 24));
+            lex_next(ctx);
+            if load_i64(ctx + 24) == 58 { lex_next(ctx); skip_type(ctx); }
+            lex_next(ctx); // '='
+            parse_expr(ctx);
+            emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x85); emit_d(ctx, disp);
+            lex_next(ctx); // ';'
+            return 0;
+        }
+        // RETURN
+        if tv == hash_str("return") {
+            lex_next(ctx);
+            if load_i64(ctx + 24) != 59 { parse_expr(ctx); }
+            emit_b(ctx, 0xE9);
+            let rtbl: i64 = load_i64(ctx + 112);
+            let rcnt: i64 = load_i64(ctx + 120);
+            store_i64(rtbl + rcnt * 8, load_i64(ctx + 40));
+            store_i64(ctx + 120, rcnt + 1);
+            emit_d(ctx, 0);
+            lex_next(ctx); // ';'
+            return 0;
+        }
+        // IF / ELSE
+        if tv == hash_str("if") {
+            lex_next(ctx);
+            parse_expr(ctx);
+            emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0);
+            emit_b(ctx, 0x0F); emit_b(ctx, 0x84);
+            let jz_off: i64 = load_i64(ctx + 40);
+            emit_d(ctx, 0);
+            parse_block(ctx);
+            if load_i64(ctx + 16) == 1 {
+                if load_i64(ctx + 24) == hash_str("else") {
+                    emit_b(ctx, 0xE9);
+                    let jmp_off: i64 = load_i64(ctx + 40);
+                    emit_d(ctx, 0);
+                    patch_d(ctx, jz_off, load_i64(ctx + 40) - (jz_off + 4));
+                    lex_next(ctx);
+                    parse_block(ctx);
+                    patch_d(ctx, jmp_off, load_i64(ctx + 40) - (jmp_off + 4));
+                    return 0;
+                }
+            }
+            patch_d(ctx, jz_off, load_i64(ctx + 40) - (jz_off + 4));
+            return 0;
+        }
+        // WHILE
+        if tv == hash_str("while") {
+            lex_next(ctx);
+            let loop_start: i64 = load_i64(ctx + 40);
+            parse_expr(ctx);
+            emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0);
+            emit_b(ctx, 0x0F); emit_b(ctx, 0x84);
+            let jz_off2: i64 = load_i64(ctx + 40);
+            emit_d(ctx, 0);
+            parse_block(ctx);
+            emit_b(ctx, 0xE9);
+            let cur3: i64 = load_i64(ctx + 40);
+            emit_d(ctx, loop_start - (cur3 + 4));
+            patch_d(ctx, jz_off2, load_i64(ctx + 40) - (jz_off2 + 4));
+            return 0;
+        }
+
+        // Verifica atribuição em campo (ptr.campo = expr;) ou array (arr[i] = expr;) ou variável (x = expr;)
+        let src: i64 = load_i64(ctx);
+        let mut p: i64 = load_i64(ctx + 8);
+        let mut sp: i64 = load_u8(src + p);
+        while sp != 0 {
+            if sp <= 32 { p = p + 1; sp = load_u8(src + p); }
+            else { sp = 0; }
+        }
+        // ptr.campo = expr;
+        if load_u8(src + p) == 46 {
+            let pdisp: i64 = find_local(ctx, tv);
+            lex_next(ctx); // '.'
+            lex_next(ctx); // nome do campo
+            let foff2: i64 = find_field(ctx, load_i64(ctx + 24));
+            lex_next(ctx); // '='
+            lex_next(ctx); // início da expr
+            parse_expr(ctx);
+            emit_b(ctx, 0x48); emit_b(ctx, 0x8B); emit_b(ctx, 0x8D); emit_d(ctx, pdisp);
+            emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x81); emit_d(ctx, foff2);
+            lex_next(ctx); // ';'
+            return 0;
+        }
+        // arr[i] = expr;
+        if load_u8(src + p) == 91 {
+            let adisp: i64 = find_local(ctx, tv);
+            lex_next(ctx); // '['
+            lex_next(ctx); // início de idx
+            parse_expr(ctx);
+            emit_b(ctx, 0x50); // push idx
+            lex_next(ctx); // ']' -> '='
+            lex_next(ctx); // início de val
+            parse_expr(ctx);
+            emit_b(ctx, 0x5A); // pop idx em rdx
+            emit_b(ctx, 0x48); emit_b(ctx, 0x8B); emit_b(ctx, 0x8D); emit_d(ctx, adisp); // rcx = base
+            emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x04); emit_b(ctx, 0xD1); // mov [rcx + rdx*8], rax
+            lex_next(ctx); // ';'
+            return 0;
+        }
+        if load_u8(src + p) == 61 {
+            if load_u8(src + p + 1) != 61 {
+                let disp2: i64 = find_local(ctx, tv);
+                lex_next(ctx); // '='
+                lex_next(ctx);
+                parse_expr(ctx);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x85); emit_d(ctx, disp2);
+                lex_next(ctx); // ';'
+                return 0;
+            }
+        }
+    }
+
+    parse_expr(ctx);
+    lex_next(ctx); // ';'
+    return 0;
+}
+
+fn parse_block(ctx: *u8) -> i64 {
+    let saved_loc: i64 = load_i64(ctx + 104); // Escopo léxico por bloco { ... }
+    lex_next(ctx); // '{'
+    while load_i64(ctx + 16) != 0 {
+        if is_sym(ctx, 124 + 1) == 1 {
+            lex_next(ctx); // '}'
+            store_i64(ctx + 104, saved_loc); // Restaura escopo léxico
+            return 0;
+        }
+        parse_stmt(ctx);
+    }
+    store_i64(ctx + 104, saved_loc);
+    return 0;
+}
+
+fn parse_fn(ctx: *u8) -> i64 {
+    lex_next(ctx); // nome
+    add_fn(ctx, load_i64(ctx + 24), load_i64(ctx + 40));
+    store_i64(ctx + 104, 0); // loc_cnt = 0
+    store_i64(ctx + 216, 0); // max_loc_cnt = 0
+    store_i64(ctx + 120, 0); // ret_cnt = 0
+
+    // Prólogo: push rbp; mov rbp, rsp; sub rsp, <frame_dinamico>
+    emit_b(ctx, 0x55); emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0xE5);
+    emit_b(ctx, 0x48); emit_b(ctx, 0x81); emit_b(ctx, 0xEC);
+    let frame_patch: i64 = load_i64(ctx + 40);
+    emit_d(ctx, 0);
+
+    lex_next(ctx); // '('
+    lex_next(ctx);
+    let mut pidx: i64 = 0;
+    while load_i64(ctx + 24) != 41 {
+        let disp: i64 = add_local(ctx, load_i64(ctx + 24));
+        if pidx == 0 { emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x8D); emit_d(ctx, disp); }
+        if pidx == 1 { emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x95); emit_d(ctx, disp); }
+        if pidx == 2 { emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x85); emit_d(ctx, disp); }
+        if pidx == 3 { emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x8D); emit_d(ctx, disp); }
+        pidx = pidx + 1;
+        lex_next(ctx);
+        if load_i64(ctx + 24) == 58 { lex_next(ctx); skip_type(ctx); }
+        if load_i64(ctx + 24) == 44 { lex_next(ctx); }
+    }
+    lex_next(ctx); // ')'
+    if load_i64(ctx + 24) == 0x2D3E { lex_next(ctx); skip_type(ctx); }
+
+    parse_block(ctx);
+
+    // Calcula Stack Frame Dinâmico alinhado a 16 bytes (sem limite de 26 locais!)
+    let max_loc: i64 = load_i64(ctx + 216);
+    let raw_frame: i64 = max_loc * 8 + 128;
+    let aligned_frame: i64 = ((raw_frame + 15) / 16) * 16;
+    patch_d(ctx, frame_patch, aligned_frame);
+
+    // Patch returns -> epílogo
+    let epi: i64 = load_i64(ctx + 40);
+    let rtbl: i64 = load_i64(ctx + 112);
+    let rcnt: i64 = load_i64(ctx + 120);
+    let mut i: i64 = 0;
+    while i < rcnt {
+        let roff: i64 = load_i64(rtbl + i * 8);
+        patch_d(ctx, roff, epi - (roff + 4));
+        i = i + 1;
+    }
+
+    // Epílogo: mov rsp, rbp; pop rbp; ret
+    emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0xEC); emit_b(ctx, 0x5D); emit_b(ctx, 0xC3);
+    return 0;
+}
+
+fn parse_struct(ctx: *u8) -> i64 {
+    lex_next(ctx); // nome da struct
+    lex_next(ctx); // '{'
+    lex_next(ctx); // primeiro campo ou '}'
+    let mut off: i64 = 0;
+    while is_sym(ctx, 124 + 1) == 0 {
+        if load_i64(ctx + 16) == 0 { return 0; }
+        add_field(ctx, load_i64(ctx + 24), off);
+        off = off + 8;
+        lex_next(ctx); // ':'
+        if is_sym(ctx, 58) == 1 { lex_next(ctx); skip_type(ctx); }
+        if is_sym(ctx, 43 + 1) == 1 { lex_next(ctx); }
+    }
+    lex_next(ctx); // '}'
+    return 0;
+}
+
+fn parse_program(ctx: *u8) -> i64 {
+    while load_i64(ctx + 16) != 0 {
+        let tv: i64 = load_i64(ctx + 24);
+        if tv == hash_str("extern") {
+            while load_i64(ctx + 24) != 59 {
+                if load_i64(ctx + 16) == 0 { return 0; }
+                lex_next(ctx);
+            }
+            lex_next(ctx);
+        } else {
+            if tv == hash_str("struct") {
+                parse_struct(ctx);
+            } else {
+                if tv == hash_str("fn") {
+                    parse_fn(ctx);
+                } else {
+                    lex_next(ctx);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Construtor de .rdata (Import Table kernel32.dll em RVA 0x20000) + PE64
+// -----------------------------------------------------------------------------
+fn init_rdata_imports(ctx: *u8) -> i64 {
+    let rbuf: *u8 = load_i64(ctx + 48);
+    // IDT (40B), ILT (88B @ 40), IAT (88B @ 128), dll name (@ 216)
+    let dll_off: i64 = 216;
+    let mut cur: i64 = dll_off + copy_str(rbuf, dll_off, "kernel32.dll");
+    if cur % 2 != 0 { cur = cur + 1; }
+
+    // Registra as 10 funções da kernel32.dll (inclui LoadLibraryA e GetProcAddress)
+    let mut i: i64 = 0;
+    while i < 10 {
+        let hn_off: i64 = cur;
+        put_u16(rbuf, hn_off, 0);
+        cur = cur + 2;
+        if i == 0 { cur = cur + copy_str(rbuf, cur, "ExitProcess"); }
+        if i == 1 { cur = cur + copy_str(rbuf, cur, "CreateFileA"); }
+        if i == 2 { cur = cur + copy_str(rbuf, cur, "GetFileSizeEx"); }
+        if i == 3 { cur = cur + copy_str(rbuf, cur, "VirtualAlloc"); }
+        if i == 4 { cur = cur + copy_str(rbuf, cur, "ReadFile"); }
+        if i == 5 { cur = cur + copy_str(rbuf, cur, "WriteFile"); }
+        if i == 6 { cur = cur + copy_str(rbuf, cur, "CloseHandle"); }
+        if i == 7 { cur = cur + copy_str(rbuf, cur, "GetCommandLineA"); }
+        if i == 8 { cur = cur + copy_str(rbuf, cur, "LoadLibraryA"); }
+        if i == 9 { cur = cur + copy_str(rbuf, cur, "GetProcAddress"); }
+        if cur % 2 != 0 { cur = cur + 1; }
+        let hn_rva: i64 = 0x20000 + hn_off;
+        store_i64(rbuf + 40 + i * 8, hn_rva);
+        store_i64(rbuf + 128 + i * 8, hn_rva);
+        if i < 8 { store_i64(ctx + 128 + i * 8, 0x20000 + 128 + i * 8); }
+        if i == 8 { store_i64(ctx + 240, 0x20000 + 128 + i * 8); }
+        if i == 9 { store_i64(ctx + 248, 0x20000 + 128 + i * 8); }
+        i = i + 1;
+    }
+    put_u32(rbuf, 0,  0x20000 + 40);
+    put_u32(rbuf, 12, 0x20000 + dll_off);
+    put_u32(rbuf, 16, 0x20000 + 128);
+    store_i64(ctx + 56, 512);
+    return 0;
+}
+
+fn write_pe64(ctx: *u8, out_path: *u8) -> i64 {
+    let tlen: i64 = load_i64(ctx + 40);
+    let rlen: i64 = load_i64(ctx + 56);
+    let traw: i64 = ((tlen + 511) / 512) * 512;
+    let rraw: i64 = ((rlen + 511) / 512) * 512;
+
+    let hdr: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+    store_u8(hdr, 0x4D); store_u8(hdr + 1, 0x5A); // MZ
+    put_u32(hdr, 0x3C, 0x40);
+    store_u8(hdr + 0x40, 0x50); store_u8(hdr + 0x41, 0x45); // PE\0\0
+    put_u16(hdr, 0x44, 0x8664); // AMD64
+    put_u16(hdr, 0x46, 2);      // 2 sections
+    put_u16(hdr, 0x54, 240);    // SizeOfOptionalHeader
+    put_u16(hdr, 0x56, 0x0022); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+
+    // Optional Header PE32+ (@ 0x58)
+    put_u16(hdr, 0x58, 0x020B);
+    store_u8(hdr + 0x5A, 1);
+    put_u32(hdr, 0x5C, traw);
+    put_u32(hdr, 0x60, rraw);
+    put_u32(hdr, 0x68, 0x1000);       // EntryPoint
+    put_u32(hdr, 0x6C, 0x1000);       // BaseOfCode
+    store_i64(hdr + 0x70, 0x140000000);
+    put_u32(hdr, 0x78, 0x1000);       // SectionAlignment
+    put_u32(hdr, 0x7C, 0x200);        // FileAlignment
+    put_u16(hdr, 0x80, 6);
+    put_u16(hdr, 0x88, 6);
+    put_u32(hdr, 0x90, 0x30000);      // SizeOfImage (192 KB)
+    put_u32(hdr, 0x94, 0x200);        // SizeOfHeaders
+    let mut subsys: i64 = 3;          // 3 = CUI Console (padrão)
+    if load_i64(ctx + 256) == 3 { subsys = 2; } // --gui -> 2 = IMAGE_SUBSYSTEM_WINDOWS_GUI
+    put_u16(hdr, 0x9C, subsys);
+    put_u16(hdr, 0x9E, 0x8160);
+    store_i64(hdr + 0xA0, 0x100000); store_i64(hdr + 0xA8, 0x1000);
+    store_i64(hdr + 0xB0, 0x100000); store_i64(hdr + 0xB8, 0x1000);
+    put_u32(hdr, 0xC4, 16);
+    put_u32(hdr, 0xD0, 0x20000);      // Import Table RVA
+    put_u32(hdr, 0xD4, 40);           // Import Table Size
+
+    // Section .text (@ 0x148) — 124 KB contíguos (0x1000..0x1FFFF)
+    copy_str(hdr, 0x148, ".text");
+    put_u32(hdr, 0x150, 0x1F000);     // VirtualSize
+    put_u32(hdr, 0x154, 0x1000);      // VirtualAddress
+    put_u32(hdr, 0x158, traw);        // SizeOfRawData
+    put_u32(hdr, 0x15C, 0x200);       // PointerToRawData
+    put_u32(hdr, 0x16C, 0x60000020);
+
+    // Section .rdata (@ 0x170)
+    copy_str(hdr, 0x170, ".rdata");
+    put_u32(hdr, 0x178, rlen);
+    put_u32(hdr, 0x17C, 0x20000);
+    put_u32(hdr, 0x180, rraw);
+    put_u32(hdr, 0x184, 0x200 + traw);
+    put_u32(hdr, 0x194, 0xC0000040);
+
+    let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    let h: i64 = CreateFileA(out_path, 0x40000000, 0, 0, 2, 0x80, 0);
+    WriteFile(h, hdr, 512, io, 0);
+    WriteFile(h, load_i64(ctx + 32), traw, io, 0);
+    WriteFile(h, load_i64(ctx + 48), rraw, io, 0);
+    CloseHandle(h);
+    return 0;
+}
+
+// Target --target=linux64: Emissor ELF64 nativo (64B ELF Header + 56B Program Header + .text)
+fn write_elf64(ctx: *u8, out_path: *u8) -> i64 {
+    let tlen: i64 = load_i64(ctx + 40);
+    let ehdr: *u8 = VirtualAlloc(0, 128, 0x3000, 4);
+    store_u8(ehdr, 0x7F); store_u8(ehdr + 1, 69); store_u8(ehdr + 2, 76); store_u8(ehdr + 3, 70); // \x7FELF
+    store_u8(ehdr + 4, 2); store_u8(ehdr + 5, 1); store_u8(ehdr + 6, 1); // 64-bit, LE, v1
+    put_u16(ehdr, 16, 2);           // ET_EXEC
+    put_u16(ehdr, 18, 62);          // EM_X86_64
+    put_u32(ehdr, 20, 1);
+    store_i64(ehdr + 24, 0x400078); // e_entry
+    store_i64(ehdr + 32, 64);       // e_phoff
+    put_u16(ehdr, 52, 64);          // e_ehsize
+    put_u16(ehdr, 54, 56);          // e_phentsize
+    put_u16(ehdr, 56, 1);           // e_phnum
+    // Program Header PT_LOAD (@ 64)
+    put_u32(ehdr, 64, 1);           // PT_LOAD
+    put_u32(ehdr, 68, 5);           // PF_R | PF_X
+    store_i64(ehdr + 72, 0);        // p_offset
+    store_i64(ehdr + 80, 0x400000); // p_vaddr
+    store_i64(ehdr + 88, 0x400000); // p_paddr
+    store_i64(ehdr + 96, 120 + tlen);
+    store_i64(ehdr + 104, 120 + tlen);
+    store_i64(ehdr + 112, 0x1000);
+
+    let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    let h: i64 = CreateFileA(out_path, 0x40000000, 0, 0, 2, 0x80, 0);
+    WriteFile(h, ehdr, 120, io, 0);
+    WriteFile(h, load_i64(ctx + 32), tlen, io, 0);
+    CloseHandle(h);
+    return 0;
+}
+
+// Target --target=atom-os: Emissor Flat Binary / Bare-Metal (Light Atom OS)
+fn write_flat_bin(ctx: *u8, out_path: *u8) -> i64 {
+    let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    let h: i64 = CreateFileA(out_path, 0x40000000, 0, 0, 2, 0x80, 0);
+    WriteFile(h, load_i64(ctx + 32), load_i64(ctx + 40), io, 0);
+    CloseHandle(h);
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// Entry Point: Parse CLI (GetCommandLineA), lê .goul, compila e grava .exe
+// -----------------------------------------------------------------------------
+// Native Alib Preprocessor: resolves "Alib import <pkg>" or "alib import <pkg>"
+fn try_open_alib_pkg(pkg: *u8, prefix: *u8, use_mod: i64) -> i64 {
+    let p: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+    let mut k: i64 = 0;
+    let mut i: i64 = 0;
+    while load_u8(prefix + i) != 0 { store_u8(p + k, load_u8(prefix + i)); k = k + 1; i = i + 1; }
+    i = 0;
+    while load_u8(pkg + i) != 0 { store_u8(p + k, load_u8(pkg + i)); k = k + 1; i = i + 1; }
+    store_u8(p + k, 92); k = k + 1; // '\'
+    if use_mod == 1 {
+        copy_str(p, k, "mod.gl");
+    } else {
+        i = 0;
+        while load_u8(pkg + i) != 0 { store_u8(p + k, load_u8(pkg + i)); k = k + 1; i = i + 1; }
+        copy_str(p, k, ".gl");
+    }
+    return CreateFileA(p, 0x80000000, 1, 0, 3, 0x80, 0);
+}
+
+fn expand_alib_imports(src: *u8, sz: i64) -> *u8 {
+    let out: *u8 = VirtualAlloc(0, sz + 1048576, 0x3000, 4);
+    let pkg: *u8 = VirtualAlloc(0, 128, 0x3000, 4);
+    let fsz: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    let mut op: i64 = 0;
+    let mut pos: i64 = 0;
+
+    while pos < sz {
+        let ls: i64 = pos;
+        let mut le: i64 = pos;
+        let mut scan: i64 = 1;
+        while scan == 1 {
+            if le < sz {
+                if load_u8(src + le) == 10 { scan = 0; } else { le = le + 1; }
+            } else { scan = 0; }
+        }
+        pos = le + 1;
+
+        // Clean check for "Alib import " or "alib import " at line start ls
+        let c0: i64 = load_u8(src + ls);
+        let mut is_alib: i64 = 0;
+        if c0 == 65 { is_alib = 1; } // 'A'
+        if c0 == 97 { is_alib = 1; } // 'a'
+        if is_alib == 1 {
+            if ls + 12 < le {
+                if load_u8(src + ls + 1) == 108 { // l
+                    if load_u8(src + ls + 2) == 105 { // i
+                        if load_u8(src + ls + 3) == 98 { // b
+                            if load_u8(src + ls + 4) == 32 { // ' '
+                                if load_u8(src + ls + 5) == 105 { // i
+                                    if load_u8(src + ls + 11) == 32 { // "import "
+                                        let mut pi: i64 = ls + 12;
+                                        while pi < le {
+                                            if load_u8(src + pi) == 32 { pi = pi + 1; } else { is_alib = 2; pi = pi; }
+                                            if is_alib == 2 {
+                                                let mut pn: i64 = 0;
+                                                let mut rd: i64 = 1;
+                                                while rd == 1 {
+                                                    if pi < le {
+                                                        let ch: i64 = load_u8(src + pi);
+                                                        if ch > 32 {
+                                                            if ch != 59 { store_u8(pkg + pn, ch); pn = pn + 1; pi = pi + 1; }
+                                                            else { rd = 0; }
+                                                        } else { rd = 0; }
+                                                    } else { rd = 0; }
+                                                }
+                                                store_u8(pkg + pn, 0);
+                                                pi = le;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if is_alib == 2 {
+            let mut h: i64 = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 0);
+            if h == 0 - 1 { h = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 1); }
+            if h == 0 - 1 { h = try_open_alib_pkg(pkg, "Alib\alib_pacotes\", 0); }
+            if h == 0 - 1 { h = try_open_alib_pkg(pkg, "Alib\alib_pacotes\", 1); }
+            if h == 0 - 1 { h = try_open_alib_pkg(pkg, "alib_pacotes\", 0); }
+            if h == 0 - 1 { h = try_open_alib_pkg(pkg, "alib_pacotes\", 1); }
+            if h != 0 - 1 {
+                GetFileSizeEx(h, fsz);
+                let psz: i64 = load_i64(fsz);
+                if psz > 0 {
+                    let pbuf: *u8 = VirtualAlloc(0, psz + 16, 0x3000, 4);
+                    ReadFile(h, pbuf, psz, fsz + 8, 0);
+                    // Copy package code up to "fn main(" so package self-test does not collide
+                    let mut j: i64 = 0;
+                    let mut copying: i64 = 1;
+                    while copying == 1 {
+                        if j < psz {
+                            if j + 8 < psz {
+                                if load_u8(pbuf + j) == 102 { // f
+                                    if load_u8(pbuf + j + 1) == 110 { // n
+                                        if load_u8(pbuf + j + 3) == 109 { // m
+                                            if load_u8(pbuf + j + 4) == 97 { // a
+                                                if load_u8(pbuf + j + 5) == 105 { // i
+                                                    if load_u8(pbuf + j + 6) == 110 { // n
+                                                        copying = 0;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if copying == 1 { store_u8(out + op, load_u8(pbuf + j)); op = op + 1; j = j + 1; }
+                        } else { copying = 0; }
+                    }
+                    store_u8(out + op, 10); op = op + 1;
+                }
+                CloseHandle(h);
+            }
+        } else {
+            let mut k: i64 = ls;
+            while k < le { store_u8(out + op, load_u8(src + k)); op = op + 1; k = k + 1; }
+            store_u8(out + op, 10); op = op + 1;
+        }
+    }
+    store_u8(out + op, 0);
+    return out;
+}
+
+fn main() -> i64 {
+    let ctx: *u8 = VirtualAlloc(0, 320, 0x3000, 4);
+    let tbuf: *u8 = VirtualAlloc(0, 524288, 0x3000, 4);
+    let rbuf: *u8 = VirtualAlloc(0, 262144, 0x3000, 4);
+    let ftbl: *u8 = VirtualAlloc(0, 65536, 0x3000, 4);
+    let xtbl: *u8 = VirtualAlloc(0, 65536, 0x3000, 4);
+    let ltbl: *u8 = VirtualAlloc(0, 16384, 0x3000, 4);
+    let rtbl: *u8 = VirtualAlloc(0, 16384, 0x3000, 4);
+    let stbl: *u8 = VirtualAlloc(0, 16384, 0x3000, 4);
+    store_i64(ctx + 32, tbuf);
+    store_i64(ctx + 48, rbuf);
+    store_i64(ctx + 64, ftbl);
+    store_i64(ctx + 80, xtbl);
+    store_i64(ctx + 96, ltbl);
+    store_i64(ctx + 112, rtbl);
+    store_i64(ctx + 192, stbl);
+
+    // Parse GetCommandLineA -> argv[1] (in_path) e argv[2] (out_path)
+    let cmd_raw: *u8 = GetCommandLineA();
+    let cmd: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+    copy_str(cmd, 0, cmd_raw);
+
+    let mut in_path: *u8 = "input.gl";
+    let mut out_path: *u8 = "output.exe";
+    let mut run_direct: i64 = 1;
+    let mut p: i64 = 0;
+
+    // Skip argv[0]
+    if load_u8(cmd) == 34 {
+        p = 1;
+        let mut qc: i64 = load_u8(cmd + p);
+        while qc != 0 {
+            p = p + 1;
+            if qc == 34 { qc = 0; }
+            else { qc = load_u8(cmd + p); }
+        }
+    } else {
+        while load_u8(cmd + p) > 32 { p = p + 1; }
+    }
+    while load_u8(cmd + p) == 32 { p = p + 1; }
+    if load_u8(cmd + p) != 0 {
+        in_path = cmd + p;
+        while load_u8(cmd + p) > 32 { p = p + 1; }
+        if load_u8(cmd + p) == 32 {
+            store_u8(cmd + p, 0);
+            p = p + 1;
+            while load_u8(cmd + p) == 32 { p = p + 1; }
+            if load_u8(cmd + p) != 0 {
+                if load_u8(cmd + p) == 45 {
+                    // Direct run with flag (e.g. goul.exe app.gl --gui)
+                    if load_u8(cmd + p + 2) == 103 { store_i64(ctx + 256, 3); } // --gui
+                } else {
+                    run_direct = 0;
+                    out_path = cmd + p;
+                    while load_u8(cmd + p) > 32 { p = p + 1; }
+                    if load_u8(cmd + p) == 32 {
+                        store_u8(cmd + p, 0);
+                        p = p + 1;
+                        while load_u8(cmd + p) == 32 { p = p + 1; }
+                        if load_u8(cmd + p) == 45 {
+                            if load_u8(cmd + p + 2) == 103 { store_i64(ctx + 256, 3); } // --gui
+                            let tc: i64 = load_u8(cmd + p + 9);
+                            if tc == 108 { store_i64(ctx + 256, 1); } // linux64
+                            if tc == 97  { store_i64(ctx + 256, 2); } // atom-os
+                        }
+                    } else {
+                        store_u8(cmd + p, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    // If in_path ends with ".gap", resolve <in_path>\app.alib -> <in_path>\<entrada>
+    let mut in_len: i64 = 0;
+    while load_u8(in_path + in_len) != 0 { in_len = in_len + 1; }
+    if in_len >= 4 {
+        if load_u8(in_path + in_len - 4) == 46 {
+            if load_u8(in_path + in_len - 3) == 103 {
+                if load_u8(in_path + in_len - 2) == 97 {
+                    if load_u8(in_path + in_len - 1) == 112 {
+                        let gap_path: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+                        copy_str(gap_path, 0, in_path);
+                        store_u8(gap_path + in_len, 92); // '\'
+                        copy_str(gap_path, in_len + 1, "main.gl");
+                        in_path = gap_path;
+                    }
+                }
+            }
+        }
+    }
+
+    // Read source .gl file with clear error handling
+    let fsz: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    let h_in: i64 = CreateFileA(in_path, 0x80000000, 1, 0, 3, 0x80, 0);
+    if h_in == 0 - 1 {
+        return 1;
+    }
+    GetFileSizeEx(h_in, fsz);
+    let sz: i64 = load_i64(fsz);
+    if sz <= 0 {
+        CloseHandle(h_in);
+        return 2;
+    }
+    let src: *u8 = VirtualAlloc(0, sz + 16, 0x3000, 4);
+    ReadFile(h_in, src, sz, fsz + 8, 0);
+    CloseHandle(h_in);
+    let expanded: *u8 = expand_alib_imports(src, sz);
+    store_i64(ctx, expanded);
+
+    // Inicializa .rdata + stub _start
+    init_rdata_imports(ctx);
+    emit_b(ctx, 0x48); emit_b(ctx, 0x83); emit_b(ctx, 0xEC); emit_b(ctx, 0x28); // sub rsp, 0x28
+    emit_b(ctx, 0xE8);
+    add_fixup(ctx, load_i64(ctx + 40), hash_str("main"));
+    emit_d(ctx, 0);
+    emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0xC1); // mov rcx, rax
+    emit_b(ctx, 0xFF); emit_b(ctx, 0x15);
+    let cur_e: i64 = load_i64(ctx + 40);
+    emit_d(ctx, load_i64(ctx + 128) - (0x1000 + cur_e + 4));
+
+    // Compile and either run directly (.gl runner, no .exe left on disk) or emit AOT binary
+    lex_next(ctx);
+    parse_program(ctx);
+    resolve_fixups(ctx);
+    let tmode: i64 = load_i64(ctx + 256);
+    if run_direct == 1 {
+        let k32: i64 = LoadLibraryA("kernel32.dll");
+        let crt: i64 = LoadLibraryA("msvcrt.dll");
+        let fn_tmp: i64 = GetProcAddress(k32, "GetTempPathA");
+        let fn_del: i64 = GetProcAddress(k32, "DeleteFileA");
+        let fn_sys: i64 = GetProcAddress(crt, "system");
+
+        let tpath: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+        let tlen: i64 = call_win(fn_tmp, 260, tpath, 0, 0);
+        copy_str(tpath, tlen, "goul_rt.exe");
+        write_pe64(ctx, tpath);
+
+        let exit_code: i64 = call_win(fn_sys, tpath, 0, 0, 0);
+        call_win(fn_del, tpath, 0, 0, 0);
+        return exit_code;
+    }
+    if tmode == 1 { write_elf64(ctx, out_path); return 0; }
+    if tmode == 2 { write_flat_bin(ctx, out_path); return 0; }
+    write_pe64(ctx, out_path);
+    return 0;
+}

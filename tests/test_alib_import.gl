@@ -1,0 +1,13 @@
+// Test native "Alib import <pkg>" and "alib import <pkg>" (no file paths needed!)
+Alib import gears_font
+alib import gears_math
+
+fn main() -> i64 {
+    let blue: i64 = gfont_color_blue();
+    let a: i64 = gears_sdf_trapezoid_alpha256(100, 25, 200 * 65536 + 20, 40 * 65536 + 10);
+    let c: i64 = gears_clamp(gears_lerp(10, 50, 80), 0, 100); // 42
+    if blue == 0x007AFF {
+        if a == 255 { return c; }
+    }
+    return 1;
+}
