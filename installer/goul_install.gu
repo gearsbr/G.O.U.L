@@ -39,8 +39,11 @@ fn main() -> i64 {
     print_ln(h_out, "[2/3] Configurando PATH do usuario ...", io);
     call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command $p = [Environment]::GetEnvironmentVariable('Path','User'); if ($p -notlike '*C:\GOUL*') { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';C:\GOUL'), 'User') }", 0, 0, 0);
 
-    print_ln(h_out, "[3/3] Associando extensao .gu no Windows ...", io);
-    call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command New-Item -Path 'HKCU:\Software\Classes\.gu' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\Software\Classes\.gu' -Name '(default)' -Value 'GOULFile'; New-Item -Path 'HKCU:\Software\Classes\GOULFile\shell\open\command' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\Software\Classes\GOULFile' -Name '(default)' -Value 'G.O.U.L. Source File'; $q = [char]34; Set-ItemProperty -Path 'HKCU:\Software\Classes\GOULFile\shell\open\command' -Name '(default)' -Value ($q + 'C:\GOUL\goul.exe' + $q + ' ' + $q + '%1' + $q)", 0, 0, 0);
+    print_ln(h_out, "[3/3] Associando extensao .gu e icone no Windows ...", io);
+    call_win(fn_sys, "reg add HKCU\Software\Classes\.gu /ve /d GOULFile /f >nul", 0, 0, 0);
+    call_win(fn_sys, "reg add HKCU\Software\Classes\GOULFile /ve /d G.O.U.L. /f >nul", 0, 0, 0);
+    call_win(fn_sys, "reg add HKCU\Software\Classes\GOULFile\DefaultIcon /ve /d C:\GOUL\assets\goul_file.ico,0 /f >nul", 0, 0, 0);
+    call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command $q=[char]34; reg add 'HKCU\Software\Classes\GOULFile\shell\open\command' /ve /d ($q + 'C:\GOUL\goul.exe' + $q + ' ' + $q + '%1' + $q) /f | Out-Null", 0, 0, 0);
 
     print_ln(h_out, "", io);
     print_ln(h_out, "[OK] G.O.U.L. v1.0.0 instalado com sucesso em C:\GOUL!", io);
