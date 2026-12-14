@@ -1,0 +1,49 @@
+// gears_ams.gl v1.0 - Bambu Lab AMS Lite 4-Slot Manager & Flush Matrix (Alib)
+// 100% Native G.O.U.L. (.gl)
+
+fn gams_slot_name(slot: i64) -> *u8 {
+    if slot == 0 { return "Slot 1: PLA GEARS Blue"; }
+    if slot == 1 { return "Slot 2: PLA Porcelain White"; }
+    if slot == 2 { return "Slot 3: PETG Graphite"; }
+    return "Slot 4: PLA Liquid Silver";
+}
+
+// Returns packed 0xRRGGBB color for AMS Lite slot preview
+fn gams_slot_color_rgb(slot: i64) -> i64 {
+    if slot == 0 { return 0x007AFF; }
+    if slot == 1 { return 0xF4F5F6; }
+    if slot == 2 { return 0x20252B; }
+    return 0xA9B6C2;
+}
+
+// Compute flush volume (mm3) between two AMS Lite slots (dark->light purges more)
+fn gams_flush_volume_mm3(from_slot: i64, to_slot: i64) -> i64 {
+    if from_slot == to_slot { return 0; }
+    if from_slot == 2 {
+        if to_slot == 1 { return 520; } // Graphite -> White
+        return 360;
+    }
+    if from_slot == 0 {
+        if to_slot == 1 { return 420; } // Blue -> White
+        return 260;
+    }
+    if to_slot == 2 { return 180; }     // Any -> Graphite
+    return 240;
+}
+
+// Compact purge tower footprint (mm2) based on active slot count (1..4)
+fn gams_prime_tower_mm2(active_slots: i64) -> i64 {
+    if active_slots <= 1 { return 0; }
+    if active_slots == 2 { return 450; }
+    if active_slots == 3 { return 700; }
+    return 950;
+}
+
+fn main() -> i64 {
+    if gams_slot_color_rgb(0) == 0x007AFF {
+        if gams_flush_volume_mm3(2, 1) == 520 {
+            if gams_prime_tower_mm2(4) == 950 { return 0; }
+        }
+    }
+    return 1;
+}

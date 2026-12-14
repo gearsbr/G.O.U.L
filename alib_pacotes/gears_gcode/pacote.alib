@@ -1,0 +1,5 @@
+nome=gears_gcode
+versao=1.0.0
+entrada=gears_gcode.gl
+descricao=Native G.O.U.L. Bambu Lab A1 G-Code generator with M900 PA, Scarf Seam & G2/G3 helpers
+autor=GEARS. Corporation

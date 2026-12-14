@@ -1,0 +1,6 @@
+# G.O.U.L. Alib Package: gears_3d (3D Orbit Math & Projection Engine)
+nome=gears_3d
+versao=1.0.0
+entrada=gears_3d.gl
+arquivos=gears_3d.gl
+dll_win64=

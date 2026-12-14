@@ -1,0 +1,6 @@
+# G.O.U.L. Alib Package: gears_slicer (Slicing Metrics & Feedrate Calculations)
+nome=gears_slicer
+versao=1.0.0
+entrada=gears_slicer.gl
+arquivos=gears_slicer.gl
+dll_win64=

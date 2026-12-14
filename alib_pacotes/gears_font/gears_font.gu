@@ -1,0 +1,119 @@
+// gears_font.gl v2.1 - Universal GEARS. Design System (Alib: gears_font)
+// 100% Native G.O.U.L. (.gl) - 256-Level Continuous SDF Anti-Aliasing
+//
+// Provides shared UI primitives for Monster, G. Studio, TypeStudio & Light Atom OS:
+// - gears_sdf_trapezoid_alpha256(): 256-level smooth slanted trapezoid (zero stair-stepping)
+// - gears_sdf_circle_alpha256():    256-level smooth circular arc/curve
+// - Official GFL v1.0 color tokens (#007AFF, #F4F5F6, #20252B, #A9B6C2)
+
+// Official GEARS. Typography Tokens (Geist Sans Medium / Geist Sans / Geist Mono)
+fn gfont_family_brand() -> *u8 { return "Geist"; }
+fn gfont_family_ui() -> *u8    { return "Geist"; }
+fn gfont_family_code() -> *u8  { return "Geist Mono"; }
+
+fn gfont_color_blue() -> i64       { return 0x007AFF; }
+fn gfont_color_porcelain() -> i64  { return 0xF4F5F6; }
+fn gfont_color_graphite() -> i64   { return 0x20252B; }
+fn gfont_color_silver() -> i64     { return 0xA9B6C2; }
+fn gfont_stroke_width() -> i64     { return 20; }
+fn gfont_terminal_slant() -> i64   { return 15; }
+
+fn gfont_clamp(val: i64, lo: i64, hi: i64) -> i64 {
+    if val < lo { return lo; }
+    if val > hi { return hi; }
+    return val;
+}
+
+fn gfont_isqrt(n: i64) -> i64 {
+    if n <= 0 { return 0; }
+    let mut x: i64 = n;
+    let mut y: i64 = (x + 1) / 2;
+    while y < x { x = y; y = (x + (n / x)) / 2; }
+    return x;
+}
+
+// 256-level continuous SDF coverage for a circle of radius r at (cx, cy)
+// Returns alpha in 0..255 with exact 1-pixel smooth ramp (matching GPU/CoreGraphics quality)
+fn gears_sdf_circle_alpha256(px: i64, py: i64, cx_cy: i64, r: i64) -> i64 {
+    let cx: i64 = cx_cy % 65536;
+    let cy: i64 = cx_cy / 65536;
+    let dx: i64 = px - cx;
+    let dy: i64 = py - cy;
+    // Distance in 1/256-pixel units: sqrt((dx^2 + dy^2) * 65536)
+    let dist256: i64 = gfont_isqrt((dx * dx + dy * dy) * 65536);
+    let r256: i64 = r * 256;
+    // Smooth 1-pixel ramp centered at r256: alpha = clamp(128 + (r256 - dist256), 0, 255)
+    return gfont_clamp(128 + (r256 - dist256), 0, 255);
+}
+
+// Returns exact signed distance in 1/256 px (positive = inside, 0 = exact edge)
+// Enables silky-smooth 1.2px continuous slanted borders with zero stair-stepping!
+fn gears_sdf_trapezoid_dist256(px: i64, py: i64, x0_x1: i64, y0_y1: i64) -> i64 {
+    let x0: i64 = x0_x1 % 65536;
+    let x1: i64 = x0_x1 / 65536;
+    let y0: i64 = y0_y1 % 65536;
+    let y1: i64 = y0_y1 / 65536;
+
+    let r256: i64 = 1536; // 6.0 px rounded corner radius
+    let d_top: i64   = (py - y0) * 256 - r256;
+    let d_bot: i64   = (y1 - py) * 256 - r256;
+    let d_left: i64  = (4 * (px - x0) - (y1 - py)) * 62 - r256;
+    let d_right: i64 = (4 * (x1 - px) - (y1 - py)) * 62 - r256;
+
+    let mut ox: i64 = 0;
+    let mut oy: i64 = 0;
+    if d_left < 0  { ox = 0 - d_left; }
+    if d_right < 0 { if (0 - d_right) > ox { ox = 0 - d_right; } }
+    if d_top < 0   { oy = 0 - d_top; }
+    if d_bot < 0   { if (0 - d_bot) > oy { oy = 0 - d_bot; } }
+
+    if ox > 0 {
+        if oy > 0 { return r256 - gfont_isqrt(ox * ox + oy * oy); }
+        return r256 - ox;
+    }
+    if oy > 0 { return r256 - oy; }
+    let mut d_min: i64 = d_top;
+    if d_bot < d_min   { d_min = d_bot; }
+    if d_left < d_min  { d_min = d_left; }
+    if d_right < d_min { d_min = d_right; }
+    return r256 + d_min;
+}
+
+fn gears_sdf_trapezoid_alpha256(px: i64, py: i64, x0_x1: i64, y0_y1: i64) -> i64 {
+    return gfont_clamp(128 + gears_sdf_trapezoid_dist256(px, py, x0_x1, y0_y1), 0, 255);
+}
+
+// Official GEARS. 8-tooth Trapezoidal Gear Logo (7mm base, 5mm flat top, 2mm valley gap, +0.5mm height)
+fn gears_logo_sample(fx: i64, fy: i64, rad: i64) -> i64 {
+    let r2: i64 = fx * fx + fy * fy;
+    let r_hole: i64 = (rad * 39) / 100;
+    let r_body: i64 = (rad * 77) / 100;
+    if r2 < r_hole * r_hole { return 0; }
+    if r2 <= r_body * r_body { return 1; }
+    if r2 > rad * rad { return 0; }
+    let mut ax: i64 = fx; if ax < 0 { ax = 0 - ax; }
+    let mut ay: i64 = fy; if ay < 0 { ay = 0 - ay; }
+    let mut u: i64 = ax; let mut v: i64 = ay;
+    if ay > ax { u = ay; v = ax; }
+    let mut perp: i64 = 1000 * v - 414 * u;
+    if perp < 0 { perp = 0 - perp; }
+    let r_approx: i64 = (u * 924 + v * 383) / 1000;
+    let tooth_h: i64 = rad - r_body;
+    let t_num: i64 = gfont_clamp(r_approx - r_body, 0, tooth_h);
+    let max_perp: i64 = (248 * rad) - ((71 * rad * t_num) / tooth_h);
+    if perp <= max_perp { return 1; }
+    return 0;
+}
+
+// Self-test validating 256-level continuous SDF circle and trapezoid (returns 0)
+fn main() -> i64 {
+    let a_in: i64  = gears_sdf_circle_alpha256(50, 50, 50 * 65536 + 50, 20);
+    let a_edge: i64 = gears_sdf_circle_alpha256(70, 50, 50 * 65536 + 50, 20);
+    let t_in: i64  = gears_sdf_trapezoid_alpha256(100, 25, 200 * 65536 + 20, 40 * 65536 + 10);
+    if a_in == 255 {
+        if a_edge == 128 {
+            if t_in == 255 { return 0; }
+        }
+    }
+    return 1;
+}

@@ -1,0 +1,105 @@
+// gears_printers.gl v2.0 - Bambu Lab A1 Kinematics, Nozzles & Filament Database (Alib)
+// 100% Native G.O.U.L. (.gl) - Shared by G. Studio v4.0 & GEARS. hardware apps
+
+fn gp_printer_name(id: i64) -> *u8 {
+    if id == 1 { return "Bambu Lab A1 (256x256)"; }
+    if id == 2 { return "GEARS. Ark-Pro (300x300)"; }
+    if id == 3 { return "GEARS. Mini (180x180)"; }
+    if id == 4 { return "Voron 2.4 (350x350)"; }
+    return "GEARS. Ark-1 (256x256)";
+}
+
+fn gp_filament_name(id: i64) -> *u8 {
+    if id == 1 { return "PETG (240/75 C)"; }
+    if id == 2 { return "ABS (260/100 C)"; }
+    if id == 3 { return "TPU 95A (225/50 C)"; }
+    if id == 4 { return "ASA (255/95 C)"; }
+    if id == 5 { return "PLA-CF (220/60 C)"; }
+    return "PLA (215/60 C)";
+}
+
+fn gp_filament_nozzle_c(id: i64) -> i64 {
+    if id == 1 { return 240; }
+    if id == 2 { return 260; }
+    if id == 3 { return 225; }
+    if id == 4 { return 255; }
+    if id == 5 { return 220; }
+    return 215;
+}
+
+fn gp_filament_bed_c(id: i64) -> i64 {
+    if id == 1 { return 75; }
+    if id == 2 { return 100; }
+    if id == 3 { return 50; }
+    if id == 4 { return 95; }
+    if id == 5 { return 60; }
+    return 60;
+}
+
+fn gp_profile_name(id: i64) -> *u8 {
+    if id == 1 { return "0.16mm Optimal @GEARS"; }
+    if id == 2 { return "0.12mm Fine @GEARS"; }
+    if id == 3 { return "0.08mm Ultra @GEARS"; }
+    if id == 4 { return "0.24mm Speed @GEARS"; }
+    if id == 5 { return "0.28mm Draft @GEARS"; }
+    return "0.20mm Standard @GEARS";
+}
+
+fn gp_profile_layer_um(id: i64) -> i64 {
+    if id == 1 { return 160; }
+    if id == 2 { return 120; }
+    if id == 3 { return 80; }
+    if id == 4 { return 240; }
+    if id == 5 { return 280; }
+    return 200;
+}
+
+// Bambu Lab A1 Quick-Swap Nozzles (0=0.2mm, 1=0.4mm, 2=0.6mm, 3=0.8mm)
+fn gp_nozzle_name(id: i64) -> *u8 {
+    if id == 0 { return "0.2 mm Stainless (6 mm3/s)"; }
+    if id == 2 { return "0.6 mm Hardened (28 mm3/s)"; }
+    if id == 3 { return "0.8 mm Hardened (32 mm3/s)"; }
+    return "0.4 mm Hardened (22 mm3/s)";
+}
+
+fn gp_nozzle_um(id: i64) -> i64 {
+    if id == 0 { return 200; }
+    if id == 2 { return 600; }
+    if id == 3 { return 800; }
+    return 400;
+}
+
+fn gp_nozzle_max_flow(id: i64) -> i64 {
+    if id == 0 { return 6; }
+    if id == 2 { return 28; }
+    if id == 3 { return 32; }
+    return 22;
+}
+
+// Bed-Slinger Dynamic Y-axis acceleration modulation (10000 -> 4500 mm/s2 by mass_g)
+fn gp_a1_bed_y_accel(mass_g: i64) -> i64 {
+    if mass_g <= 50 { return 10000; }
+    if mass_g >= 500 { return 4500; }
+    let drop: i64 = ((mass_g - 50) * 5500) / 450;
+    return 10000 - drop;
+}
+
+// Active Vibration Compensation: nudge outer wall speed away from 32Hz/48Hz harmonics
+fn gp_a1_safe_perimeter_mm_s(target_mm_s: i64) -> i64 {
+    if target_mm_s >= 60 {
+        if target_mm_s <= 68 { return 72; }
+    }
+    if target_mm_s >= 92 {
+        if target_mm_s <= 100 { return 105; }
+    }
+    return target_mm_s;
+}
+
+fn main() -> i64 {
+    if gp_filament_nozzle_c(0) == 215 {
+        if gp_nozzle_max_flow(1) == 22 {
+            if gp_a1_bed_y_accel(500) == 4500 { return 0; }
+        }
+    }
+    return 1;
+}

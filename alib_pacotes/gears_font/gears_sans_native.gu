@@ -1,0 +1,491 @@
+// GEARS. Sans Native v1.0 - Bespoke Geometric SDF Typeface (100% Native G.O.U.L. .gl)
+// Derived mathematically from the immutable GEARS. 8-tooth trapezoidal gear logo:
+// - Official color: GEARS Blue (#007AFF)
+// - Terminal slant angle: 22.5 deg (tan = 414 / 1000)
+// - Trapezoid dot proportion: 7.0 : 5.0 : 3.4 (zero circles, zero pill-caps)
+// - Octagonal-trapezoidal bowls echoing the 8-tooth gear geometry
+//
+// Coordinate space: High-precision 0..100 (width) x 0..140 (height)
+// - Cap-height: y = 0..140 | X-height: y = 40..140 | Baseline: y = 140
+// Drop-in compatible wrapper: gears_glyph_dist16(ch, x, y) on 0..10 x 0..14 grid.
+
+fn gn_abs(v: i64) -> i64 {
+    if v < 0 { return 0 - v; }
+    return v;
+}
+
+fn gn_min(a: i64, b: i64) -> i64 {
+    if a < b { return a; }
+    return b;
+}
+
+fn gn_max(a: i64, b: i64) -> i64 {
+    if a > b { return a; }
+    return b;
+}
+
+fn gn_clamp(val: i64, lo: i64, hi: i64) -> i64 {
+    if val < lo { return lo; }
+    if val > hi { return hi; }
+    return val;
+}
+
+fn gn_isqrt(n: i64) -> i64 {
+    if n <= 0 { return 0; }
+    let mut x: i64 = n;
+    let mut y: i64 = (x + 1) / 2;
+    while y < x { x = y; y = (x + (n / x)) / 2; }
+    return x;
+}
+
+fn gn_p2(a: i64, b: i64) -> i64 { return b * 65536 + a; }
+
+// -----------------------------------------------------------------------------
+// Primitive 1: Standard clean SDF segment (x16 distance) on 0..100 x 0..140 grid
+// -----------------------------------------------------------------------------
+fn gn_seg(px: i64, py: i64, ax_bx: i64, ay_by: i64) -> i64 {
+    let ax: i64 = ax_bx % 65536;
+    let bx: i64 = ax_bx / 65536;
+    let ay: i64 = ay_by % 65536;
+    let by: i64 = ay_by / 65536;
+    let vx: i64 = bx - ax;
+    let vy: i64 = by - ay;
+    let wx: i64 = px - ax;
+    let wy: i64 = py - ay;
+    let len2: i64 = vx * vx + vy * vy;
+    let mut t256: i64 = 0;
+    if len2 > 0 { t256 = gn_clamp(((wx * vx + wy * vy) * 256) / len2, 0, 256); }
+    let dx16: i64 = (wx * 16) - ((vx * t256) / 16);
+    let dy16: i64 = (wy * 16) - ((vy * t256) / 16);
+    return gn_isqrt(dx16 * dx16 + dy16 * dy16);
+}
+
+// -----------------------------------------------------------------------------
+// Primitive 2: 22.5-deg Angled-Terminal Vertical Stem (zero pill-cap)
+// Top terminal is sliced at 22.5 deg (dy = 414/1000 * dx) matching gear tooth angle.
+// -----------------------------------------------------------------------------
+fn gn_bevel_stem(px: i64, py: i64, sx_y0: i64, y1: i64) -> i64 {
+    let sx: i64 = sx_y0 % 65536;
+    let y0: i64 = sx_y0 / 65536;
+    let dx: i64 = px - sx;
+    // 22.5 deg slant at top terminal: y_cut = y0 - (dx * 414) / 1000
+    let y_top: i64 = y0 - ((dx * 414) / 1000);
+    let cy: i64 = gn_clamp(py, y_top, y1);
+    let ddx: i64 = (px - sx) * 16;
+    let ddy: i64 = (py - cy) * 16;
+    return gn_isqrt(ddx * ddx + ddy * ddy);
+}
+
+// -----------------------------------------------------------------------------
+// Primitive 3: Octagonal-Trapezoidal Squircle Ring (echoing 8-tooth GEARS. logo)
+// Replaces generic circular arcs with an 8-sided rounded geometric bowl.
+// -----------------------------------------------------------------------------
+fn gn_oct_ring(px: i64, py: i64, cx_cy: i64, rx_ry: i64) -> i64 {
+    let cx: i64 = cx_cy % 65536;
+    let cy: i64 = cx_cy / 65536;
+    let rx: i64 = rx_ry % 65536;
+    let ry: i64 = rx_ry / 65536;
+    let ax: i64 = gn_abs(px - cx);
+    let ay: i64 = gn_abs(py - cy);
+    // Normalize to 1000-scale octagon metric: max(ax/rx, ay/ry, (ax/rx + ay/ry) * 0.707)
+    let nx: i64 = (ax * 1000) / gn_max(rx, 1);
+    let ny: i64 = (ay * 1000) / gn_max(ry, 1);
+    let diag: i64 = ((nx + ny) * 707) / 1000;
+    let mut m: i64 = gn_max(nx, ny);
+    if diag > m { m = diag; }
+    // Convert ring distance back to x16 units
+    let r_avg: i64 = (rx + ry) / 2;
+    return (gn_abs(m - 1000) * r_avg * 16) / 1000;
+}
+
+// -----------------------------------------------------------------------------
+// Primitive 4: Rounded Trapezoid Dot (exact 7.0 : 5.0 : 3.4 gear-tooth ratio)
+// Used for '.', 'i', 'j', ':' — zero circles!
+// -----------------------------------------------------------------------------
+fn gn_trap_dot(px: i64, py: i64, cx_cy: i64, half_h: i64) -> i64 {
+    let cx: i64 = cx_cy % 65536;
+    let cy: i64 = cx_cy / 65536;
+    let dy: i64 = py - cy;
+    let ady: i64 = gn_abs(dy);
+    // Interpolate half-width: top = 50/34 * half_h, bottom = 70/34 * half_h
+    let t: i64 = gn_clamp(dy + half_h, 0, half_h * 2);
+    let hw: i64 = ((50 + (20 * t) / gn_max(half_h * 2, 1)) * half_h) / 34;
+    let ox: i64 = gn_max(gn_abs(px - cx) - hw, 0);
+    let oy: i64 = gn_max(ady - half_h, 0);
+    return gn_isqrt(ox * ox + oy * oy) * 16;
+}
+
+// -----------------------------------------------------------------------------
+// Uppercase A-M (ASCII 65..77)
+// -----------------------------------------------------------------------------
+fn gn_upper_a_m(ch: i64, x: i64, y: i64) -> i64 {
+    let mut d: i64 = 99999;
+    if ch == 65 { // A (trapezoidal flat-top peak + 16.4-deg inspired stance)
+        d = gn_min(d, gn_seg(x, y, gn_p2(12, 42), gn_p2(140, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(42, 58), gn_p2(0, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(58, 88), gn_p2(0, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(24, 76), gn_p2(92, 92)));
+        return d;
+    }
+    if ch == 66 { // B
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 58), gn_p2(0, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 60), gn_p2(68, 68)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 62), gn_p2(140, 140)));
+        if x >= 55 {
+            d = gn_min(d, gn_oct_ring(x, y, gn_p2(58, 34), gn_p2(28, 34)));
+            d = gn_min(d, gn_oct_ring(x, y, gn_p2(62, 104), gn_p2(30, 36)));
+        }
+        return d;
+    }
+    if ch == 67 { // C (octagonal-trapezoidal open bowl)
+        if x <= 84 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(52, 70), gn_p2(40, 70))); }
+        return d;
+    }
+    if ch == 68 { // D
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 46), gn_p2(0, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 46), gn_p2(140, 140)));
+        if x >= 44 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(46, 70), gn_p2(44, 70))); }
+        return d;
+    }
+    if ch == 69 { // E
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 86), gn_p2(0, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 76), gn_p2(68, 68)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 88), gn_p2(140, 140)));
+        return d;
+    }
+    if ch == 70 { // F
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 86), gn_p2(0, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 76), gn_p2(68, 68)));
+        return d;
+    }
+    if ch == 71 { // G (signature GEARS. octagonal bowl + crisp crossbar)
+        if x <= 88 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(52, 70), gn_p2(40, 70))); }
+        if y >= 70 { d = gn_min(d, gn_seg(x, y, gn_p2(54, 92), gn_p2(74, 74))); }
+        if y >= 74 { d = gn_min(d, gn_seg(x, y, gn_p2(92, 92), gn_p2(74, 140))); }
+        return d;
+    }
+    if ch == 72 { // H
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(86, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 86), gn_p2(68, 68)));
+        return d;
+    }
+    if ch == 73 { // I
+        return gn_bevel_stem(x, y, gn_p2(50, 0), 140);
+    }
+    if ch == 74 { // J
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(76, 0), 108));
+        if y >= 100 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(46, 108), gn_p2(30, 32))); }
+        return d;
+    }
+    if ch == 75 { // K
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 86), gn_p2(76, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(40, 88), gn_p2(52, 140)));
+        return d;
+    }
+    if ch == 76 { // L
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 86), gn_p2(140, 140)));
+        return d;
+    }
+    if ch == 77 { // M
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(10, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(10, 50), gn_p2(0, 86)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(50, 90), gn_p2(86, 0)));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(90, 0), 140));
+        return d;
+    }
+    return d;
+}
+
+// -----------------------------------------------------------------------------
+// Uppercase N-Z (ASCII 78..90)
+// -----------------------------------------------------------------------------
+fn gn_upper_n_z(ch: i64, x: i64, y: i64) -> i64 {
+    let mut d: i64 = 99999;
+    if ch == 78 { // N
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 86), gn_p2(0, 140)));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(86, 0), 140));
+        return d;
+    }
+    if ch == 79 { // O (signature octagonal-trapezoidal loop)
+        return gn_oct_ring(x, y, gn_p2(50, 70), gn_p2(40, 70));
+    }
+    if ch == 80 { // P
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 58), gn_p2(0, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 58), gn_p2(76, 76)));
+        if x >= 56 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(58, 38), gn_p2(30, 38))); }
+        return d;
+    }
+    if ch == 81 { // Q
+        d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 70), gn_p2(40, 70)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(60, 94), gn_p2(104, 140)));
+        return d;
+    }
+    if ch == 82 { // R
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 58), gn_p2(0, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 58), gn_p2(76, 76)));
+        if x >= 56 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(58, 38), gn_p2(30, 38))); }
+        d = gn_min(d, gn_seg(x, y, gn_p2(56, 88), gn_p2(76, 140)));
+        return d;
+    }
+    if ch == 83 { // S (octagonal double-curve)
+        if y <= 72 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 36), gn_p2(36, 36))); }
+        if y >= 68 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 104), gn_p2(36, 36))); }
+        return d;
+    }
+    if ch == 84 { // T
+        d = gn_min(d, gn_seg(x, y, gn_p2(8, 92), gn_p2(0, 0)));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(50, 0), 140));
+        return d;
+    }
+    if ch == 85 { // U
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(14, 0), 100));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(86, 0), 100));
+        if y >= 96 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 100), gn_p2(36, 40))); }
+        return d;
+    }
+    if ch == 86 { // V (trapezoidal flat bottom)
+        d = gn_min(d, gn_seg(x, y, gn_p2(10, 42), gn_p2(0, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(42, 58), gn_p2(140, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(58, 90), gn_p2(140, 0)));
+        return d;
+    }
+    if ch == 87 { // W
+        d = gn_min(d, gn_seg(x, y, gn_p2(6, 26), gn_p2(0, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(26, 50), gn_p2(140, 56)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(50, 74), gn_p2(56, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(74, 94), gn_p2(140, 0)));
+        return d;
+    }
+    if ch == 88 { // X
+        d = gn_min(d, gn_seg(x, y, gn_p2(12, 88), gn_p2(0, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(88, 12), gn_p2(0, 140)));
+        return d;
+    }
+    if ch == 89 { // Y
+        d = gn_min(d, gn_seg(x, y, gn_p2(12, 50), gn_p2(0, 70)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(88, 50), gn_p2(0, 70)));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(50, 70), 140));
+        return d;
+    }
+    if ch == 90 { // Z
+        d = gn_min(d, gn_seg(x, y, gn_p2(12, 88), gn_p2(0, 0)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(88, 12), gn_p2(0, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(12, 88), gn_p2(140, 140)));
+        return d;
+    }
+    return d;
+}
+
+// -----------------------------------------------------------------------------
+// Lowercase a-m (ASCII 97..109) — Signature 22.5-deg beveled ascenders & oct bowls
+// -----------------------------------------------------------------------------
+fn gn_lower_a_m(ch: i64, x: i64, y: i64) -> i64 {
+    let mut d: i64 = 99999;
+    if ch == 97 { // a
+        d = gn_min(d, gn_oct_ring(x, y, gn_p2(48, 96), gn_p2(34, 44)));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(82, 52), 140));
+        return d;
+    }
+    if ch == 98 { // b
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(18, 0), 140));
+        d = gn_min(d, gn_oct_ring(x, y, gn_p2(52, 96), gn_p2(34, 44)));
+        return d;
+    }
+    if ch == 99 { // c
+        if x <= 80 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(52, 96), gn_p2(36, 44))); }
+        return d;
+    }
+    if ch == 100 { // d
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(82, 0), 140));
+        d = gn_min(d, gn_oct_ring(x, y, gn_p2(48, 96), gn_p2(34, 44)));
+        return d;
+    }
+    if ch == 101 { // e
+        if y <= 96 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 96), gn_p2(36, 44))); }
+        if x <= 78 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 96), gn_p2(36, 44))); }
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 86), gn_p2(94, 94)));
+        return d;
+    }
+    if ch == 102 { // f
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(44, 14), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(44, 78), gn_p2(14, 6)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(20, 76), gn_p2(56, 56)));
+        return d;
+    }
+    if ch == 103 { // g
+        d = gn_min(d, gn_oct_ring(x, y, gn_p2(48, 92), gn_p2(34, 40)));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(82, 52), 138));
+        d = gn_min(d, gn_seg(x, y, gn_p2(24, 82), gn_p2(138, 138)));
+        return d;
+    }
+    if ch == 104 { // h
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(18, 0), 140));
+        if y <= 92 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 86), gn_p2(32, 34))); }
+        d = gn_min(d, gn_seg(x, y, gn_p2(82, 82), gn_p2(86, 140)));
+        return d;
+    }
+    if ch == 105 { // i (22.5-deg beveled stem + 7:5:3.4 rounded trapezoid dot!)
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(50, 52), 140));
+        d = gn_min(d, gn_trap_dot(x, y, gn_p2(50, 22), 8));
+        return d;
+    }
+    if ch == 106 { // j (trapezoid dot)
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(56, 52), 138));
+        d = gn_min(d, gn_seg(x, y, gn_p2(28, 56), gn_p2(138, 138)));
+        d = gn_min(d, gn_trap_dot(x, y, gn_p2(56, 22), 8));
+        return d;
+    }
+    if ch == 107 { // k
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(18, 0), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(18, 82), gn_p2(98, 52)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(44, 84), gn_p2(80, 140)));
+        return d;
+    }
+    if ch == 108 { // l (signature 22.5-deg beveled top)
+        return gn_bevel_stem(x, y, gn_p2(50, 0), 140);
+    }
+    if ch == 109 { // m
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(12, 52), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(50, 50), gn_p2(74, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(88, 88), gn_p2(74, 140)));
+        if y <= 76 {
+            d = gn_min(d, gn_oct_ring(x, y, gn_p2(31, 74), gn_p2(19, 22)));
+            d = gn_min(d, gn_oct_ring(x, y, gn_p2(69, 74), gn_p2(19, 22)));
+        }
+        return d;
+    }
+    return d;
+}
+
+// -----------------------------------------------------------------------------
+// Lowercase n-z (ASCII 110..122) — Signature 't' with 22.5-deg beveled top
+// -----------------------------------------------------------------------------
+fn gn_lower_n_z(ch: i64, x: i64, y: i64) -> i64 {
+    let mut d: i64 = 99999;
+    if ch == 110 { // n
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(18, 52), 140));
+        if y <= 88 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 86), gn_p2(32, 34))); }
+        d = gn_min(d, gn_seg(x, y, gn_p2(82, 82), gn_p2(86, 140)));
+        return d;
+    }
+    if ch == 111 { // o
+        return gn_oct_ring(x, y, gn_p2(50, 96), gn_p2(36, 44));
+    }
+    if ch == 112 { // p
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(18, 52), 140));
+        d = gn_min(d, gn_oct_ring(x, y, gn_p2(52, 88), gn_p2(34, 36)));
+        return d;
+    }
+    if ch == 113 { // q
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(82, 52), 140));
+        d = gn_min(d, gn_oct_ring(x, y, gn_p2(48, 88), gn_p2(34, 36)));
+        return d;
+    }
+    if ch == 114 { // r
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(24, 52), 140));
+        d = gn_min(d, gn_seg(x, y, gn_p2(24, 78), gn_p2(66, 52)));
+        return d;
+    }
+    if ch == 115 { // s
+        if y <= 96 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 74), gn_p2(32, 22))); }
+        if y >= 94 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 118), gn_p2(32, 22))); }
+        return d;
+    }
+    if ch == 116 { // t (THE SIGNATURE GLYPH: 22.5-deg beveled top + clean crossbar + angled foot)
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(44, 14), 124));
+        d = gn_min(d, gn_seg(x, y, gn_p2(20, 76), gn_p2(54, 54)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(44, 76), gn_p2(124, 140)));
+        return d;
+    }
+    if ch == 117 { // u
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(18, 52), 106));
+        d = gn_min(d, gn_bevel_stem(x, y, gn_p2(82, 52), 140));
+        if y >= 104 { d = gn_min(d, gn_oct_ring(x, y, gn_p2(50, 106), gn_p2(32, 34))); }
+        return d;
+    }
+    if ch == 118 { // v
+        d = gn_min(d, gn_seg(x, y, gn_p2(14, 44), gn_p2(52, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(44, 56), gn_p2(140, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(56, 86), gn_p2(140, 52)));
+        return d;
+    }
+    if ch == 119 { // w
+        d = gn_min(d, gn_seg(x, y, gn_p2(8, 28), gn_p2(52, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(28, 50), gn_p2(140, 82)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(50, 72), gn_p2(82, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(72, 92), gn_p2(140, 52)));
+        return d;
+    }
+    if ch == 120 { // x
+        d = gn_min(d, gn_seg(x, y, gn_p2(16, 84), gn_p2(52, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(84, 16), gn_p2(52, 140)));
+        return d;
+    }
+    if ch == 121 { // y
+        d = gn_min(d, gn_seg(x, y, gn_p2(16, 50), gn_p2(52, 114)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(84, 34), gn_p2(52, 140)));
+        return d;
+    }
+    if ch == 122 { // z
+        d = gn_min(d, gn_seg(x, y, gn_p2(16, 84), gn_p2(52, 52)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(84, 16), gn_p2(52, 140)));
+        d = gn_min(d, gn_seg(x, y, gn_p2(16, 84), gn_p2(140, 140)));
+        return d;
+    }
+    return d;
+}
+
+// -----------------------------------------------------------------------------
+// Digits 0-9 & Punctuation (trapezoid '.' and ':')
+// -----------------------------------------------------------------------------
+fn gn_digit(ch: i64, x: i64, y: i64) -> i64 {
+    let mut d: i64 = 99999;
+    if ch == 48 { return gn_oct_ring(x, y, gn_p2(50, 70), gn_p2(38, 70)); } // 0
+    if ch == 49 { return gn_bevel_stem(x, y, gn_p2(50, 0), 140); } // 1
+    if ch == 50 { return gn_min(gn_seg(x, y, gn_p2(14, 86), gn_p2(140, 140)), gn_seg(x, y, gn_p2(86, 14), gn_p2(36, 140))); } // 2
+    if ch == 51 { return gn_min(gn_oct_ring(x, y, gn_p2(50, 36), gn_p2(34, 36)), gn_oct_ring(x, y, gn_p2(50, 104), gn_p2(36, 36))); } // 3
+    if ch == 52 { return gn_min(gn_bevel_stem(x, y, gn_p2(70, 0), 140), gn_min(gn_seg(x, y, gn_p2(14, 88), gn_p2(92, 92)), gn_seg(x, y, gn_p2(70, 14), gn_p2(0, 92)))); } // 4
+    if ch == 53 { return gn_min(gn_seg(x, y, gn_p2(16, 86), gn_p2(0, 0)), gn_min(gn_bevel_stem(x, y, gn_p2(16, 0), 68), gn_oct_ring(x, y, gn_p2(50, 104), gn_p2(36, 36)))); } // 5
+    if ch == 54 { return gn_min(gn_bevel_stem(x, y, gn_p2(16, 0), 104), gn_oct_ring(x, y, gn_p2(50, 104), gn_p2(36, 36))); } // 6
+    if ch == 55 { return gn_min(gn_seg(x, y, gn_p2(14, 86), gn_p2(0, 0)), gn_seg(x, y, gn_p2(86, 32), gn_p2(0, 140))); } // 7
+    if ch == 56 { return gn_min(gn_oct_ring(x, y, gn_p2(50, 36), gn_p2(34, 36)), gn_oct_ring(x, y, gn_p2(50, 104), gn_p2(36, 36))); } // 8
+    if ch == 57 { return gn_min(gn_oct_ring(x, y, gn_p2(50, 38), gn_p2(36, 38)), gn_bevel_stem(x, y, gn_p2(86, 38), 140)); } // 9
+    if ch == 46 { return gn_trap_dot(x, y, gn_p2(50, 130), 10); } // '.' rounded trapezoid!
+    if ch == 58 { return gn_min(gn_trap_dot(x, y, gn_p2(50, 62), 9), gn_trap_dot(x, y, gn_p2(50, 128), 9)); } // ':'
+    if ch == 45 { return gn_seg(x, y, gn_p2(20, 80), gn_p2(80, 80)); } // '-'
+    if ch == 95 { return gn_seg(x, y, gn_p2(10, 90), gn_p2(140, 140)); } // '_'
+    return d;
+}
+
+// High-precision lookup on 0..100 x 0..140 grid (exported by Alib: gears_font)
+fn gears_native_dist16(ch: i64, x: i64, y: i64) -> i64 {
+    if ch >= 65 { if ch <= 77  { return gn_upper_a_m(ch, x, y); } }
+    if ch >= 78 { if ch <= 90  { return gn_upper_n_z(ch, x, y); } }
+    if ch >= 97 { if ch <= 109 { return gn_lower_a_m(ch, x, y); } }
+    if ch >= 110 { if ch <= 122 { return gn_lower_n_z(ch, x, y); } }
+    return gn_digit(ch, x, y);
+}
+
+// Self-test: validates all 62 alphanumeric glyphs + trapezoid period '.'
+fn main() -> i64 {
+    let mut ok: i64 = 0;
+    let mut c: i64 = 65;
+    while c <= 90 { if gears_native_dist16(c, 50, 70) < 99999 { ok = ok + 1; } c = c + 1; }
+    c = 97;
+    while c <= 122 { if gears_native_dist16(c, 50, 90) < 99999 { ok = ok + 1; } c = c + 1; }
+    c = 48;
+    while c <= 57 { if gears_native_dist16(c, 50, 70) < 99999 { ok = ok + 1; } c = c + 1; }
+    if gears_native_dist16(46, 50, 130) == 0 { ok = ok + 1; }
+    if ok == 63 { return 0; }
+    return 1;
+}

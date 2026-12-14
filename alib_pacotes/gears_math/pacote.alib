@@ -1,0 +1,6 @@
+# G.O.U.L. Alib Package Manifest (zero JSON, key=value)
+nome=gears_math
+versao=1.0.0
+entrada=mod.gl
+arquivos=mod.gl
+dll_win64=

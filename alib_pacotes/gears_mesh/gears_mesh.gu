@@ -1,0 +1,59 @@
+// gears_mesh.gl v1.0 - Native Mesh Bounds, A1 Envelope & QEM Helpers (Alib)
+// 100% Native G.O.U.L. (.gl) - Bambu Lab A1 (256x256x256 mm)
+
+fn gm_check_a1_envelope(x_mm: i64, y_mm: i64, z_mm: i64) -> i64 {
+    if x_mm < 0 { return 0; }
+    if y_mm < 0 { return 0; }
+    if z_mm < 0 { return 0; }
+    if x_mm > 256 { return 0; }
+    if y_mm > 256 { return 0; }
+    if z_mm > 256 { return 0; }
+    return 1;
+}
+
+// Bambu Lab A1 left-front filament cutter exclusion zone (0..18 mm X, 0..28 mm Y)
+fn gm_in_a1_cutter_exclusion(x_mm: i64, y_mm: i64) -> i64 {
+    if x_mm >= 0 {
+        if x_mm <= 18 {
+            if y_mm >= 0 {
+                if y_mm <= 28 { return 1; }
+            }
+        }
+    }
+    return 0;
+}
+
+// Estimate part mass in grams from volume (cm3 * 100) and density (mg/cm3, e.g. PLA = 1240)
+fn gm_estimate_mass_g(vol_cm3_x100: i64, density_mg_cm3: i64) -> i64 {
+    if vol_cm3_x100 <= 0 { return 0; }
+    if density_mg_cm3 <= 0 { return 0; }
+    let g: i64 = (vol_cm3_x100 * density_mg_cm3) / 100000;
+    if g < 1 { return 1; }
+    return g;
+}
+
+// QEM decimation target triangle count (ratio_pct: 5..100)
+fn gm_qem_target_tris(tri_count: i64, ratio_pct: i64) -> i64 {
+    if tri_count <= 12 { return tri_count; }
+    let mut r: i64 = ratio_pct;
+    if r < 5 { r = 5; }
+    if r > 100 { r = 100; }
+    let out: i64 = (tri_count * r) / 100;
+    if out < 12 { return 12; }
+    return out;
+}
+
+// Exact binary STL size in bytes: 80-byte header + 4-byte count + 50 bytes/tri
+fn gm_stl_binary_min_bytes(tri_count: i64) -> i64 {
+    if tri_count < 0 { return 84; }
+    return 84 + tri_count * 50;
+}
+
+fn main() -> i64 {
+    if gm_check_a1_envelope(128, 128, 100) == 1 {
+        if gm_in_a1_cutter_exclusion(10, 15) == 1 {
+            if gm_stl_binary_min_bytes(10) == 584 { return 0; }
+        }
+    }
+    return 1;
+}
