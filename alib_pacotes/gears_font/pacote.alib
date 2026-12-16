@@ -1,6 +1,0 @@
-# G.O.U.L. Alib Package: gears_font (Universal GEARS. Font, 62 Glyphs, Buttons & Logo)
-nome=gears_font
-versao=2.0.0
-entrada=gears_font.gl
-arquivos=gears_font.gl,glyphs.gl,gears_sans_native.gl
-dll_win64=

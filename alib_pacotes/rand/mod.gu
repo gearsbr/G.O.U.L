@@ -1,0 +1,14 @@
+// Alib Generic Package: rand (v1.0)
+// Deterministic Linear Congruential PRNG for G.O.U.L.
+
+fn rand_next(seed: i64) -> i64 {
+    let mut x: i64 = seed * 1103515245 + 12345;
+    if x < 0 { x = 0 - x; }
+    return x;
+}
+
+fn rand_range(seed: i64, max_exclusive: i64) -> i64 {
+    if max_exclusive <= 0 { return 0; }
+    let r: i64 = rand_next(seed);
+    return r % max_exclusive;
+}

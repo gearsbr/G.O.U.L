@@ -1,13 +1,17 @@
-// Test native "Alib import <pkg>" and "alib import <pkg>" (no file paths needed!)
-Alib import gears_font
-alib import gears_math
+// Test generic Alib packages ("Alib import <pkg>" and "alib import <pkg>")
+Alib import math
+alib import rand
+alib import str
 
 fn main() -> i64 {
-    let blue: i64 = gfont_color_blue();
-    let a: i64 = gears_sdf_trapezoid_alpha256(100, 25, 200 * 65536 + 20, 40 * 65536 + 10);
-    let c: i64 = gears_clamp(gears_lerp(10, 50, 80), 0, 100); // 42
-    if blue == 0x007AFF {
-        if a == 255 { return c; }
+    let c: i64 = math_clamp(math_lerp(10, 50, 80), 0, 100); // 42
+    let g: i64 = math_gcd(48, 18); // 6
+    let r: i64 = rand_range(1234, 10);
+    let ok_s: i64 = alib_str_eq("goul", "goul");
+    if g == 6 {
+        if r >= 0 {
+            if ok_s == 1 { return c; }
+        }
     }
     return 1;
 }

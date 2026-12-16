@@ -1,0 +1,21 @@
+// Alib Generic Package: time (v1.0)
+// Native Win64 tick counter and sleep utilities for G.O.U.L.
+
+extern "win64" fn LoadLibraryA(name: *u8) -> i64;
+extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
+
+fn time_tick_ms() -> i64 {
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let fn_tick: i64 = GetProcAddress(k32, "GetTickCount64");
+    if fn_tick == 0 { return 0; }
+    return call_win(fn_tick, 0, 0, 0, 0);
+}
+
+fn time_sleep_ms(ms: i64) -> i64 {
+    if ms <= 0 { return 0; }
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let fn_slp: i64 = GetProcAddress(k32, "Sleep");
+    if fn_slp == 0 { return 0; }
+    call_win(fn_slp, ms, 0, 0, 0);
+    return 0;
+}

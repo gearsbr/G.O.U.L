@@ -1,6 +1,0 @@
-# G.O.U.L. Alib Package: gears_printers (Printers, Filaments & Layer Profiles)
-nome=gears_printers
-versao=1.0.0
-entrada=gears_printers.gl
-arquivos=gears_printers.gl
-dll_win64=
