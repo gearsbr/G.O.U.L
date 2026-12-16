@@ -10,8 +10,17 @@ A **G.O.U.L.** é uma linguagem de programação compilada (AOT), estaticamente 
 - **`stage0/`**: compilador bootstrap inicial em x86-64 puro (`stage0.asm` + `stage0.hex`), chamando diretamente a API nativa `kernel32.dll`.
 - **`stage1/stage1.gu`**: compilador completo escrito **100% em G.O.U.L.** (Lexer com rastreamento `arquivo:linha:coluna`, Parser, sistema de `import` com deduplicação, Codegen x86-64 + SSE2 respeitando a Microsoft x64 ABI e Emissor PE64 dinâmico).
 - **`bin/goul.exe`**: binário oficial unificado auto-hospedado (runner direto + compilador AOT), com compilação determinística verificada por SHA-256 (`stage2 == stage3`).
-- **`std/goul_std.gu`**: biblioteca padrão (`v2.1`) com Arena allocator, Paths, Strings, RNG e Units.
+- **`std/goul_std.gu`**: biblioteca padrão (`v2.1`) com Arena allocator, Heap, File I/O, `cli_argc`/`cli_argv`, Paths, Strings, RNG e Units.
+- **`alib/`**: biblioteca modular nativa de pacotes genéricos (`math`, `str`, `io`, `rand`, `time`) importados diretamente com `Alib import <pacote>`.
 - **`SPEC_v1.0.md`**: especificação congelada da linguagem (`v1.0`), definindo recursos estáveis vs. experimentais.
+
+## Biblioteca Modular (`alib/`)
+A **Alib** é o repositório nativo de pacotes reutilizáveis do G.O.U.L. (sem gerenciador externo):
+- **`math`** — matemática geral (`math_abs`, `math_min`, `math_max`, `math_clamp`, `math_lerp`, `math_pow`, `math_gcd`)
+- **`str`** — utilitários de strings ASCII (`alib_str_len`, `alib_str_eq`, `alib_to_upper`, `alib_to_lower`)
+- **`io`** — saída no console e checagem de arquivos (`io_print`, `io_file_exists`)
+- **`rand`** — gerador determinístico de números aleatórios (`rand_next`, `rand_range`)
+- **`time`** — contador de milissegundos e pausas (`time_tick_ms`, `time_sleep_ms`)
 
 ## Recursos Suportados (`v1.0.0`)
 - **Tipos:** `i64`, `u64`, `u8`, `f64` (SSE2), `bool`, `*u8`, `*i64`, `void`, `struct` (`ptr.campo`) e arrays (`arr[i]`).

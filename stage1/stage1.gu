@@ -1447,6 +1447,8 @@ fn expand_alib_imports(ctx: *u8, src: *u8, sz: i64) -> *u8 {
                 if h == 0 - 1 { h = try_open_path_ext("", pkg, ""); }
                 if h == 0 - 1 { h = try_open_path_ext("", pkg, ".gu"); }
                 if h == 0 - 1 { h = try_open_path_ext("std\", pkg, ".gu"); }
+                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "alib\", 0); }
+                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "alib\", 1); }
                 if h == 0 - 1 { h = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 0); }
                 if h == 0 - 1 { h = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 1); }
                 if h == 0 - 1 { h = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 3); }
