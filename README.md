@@ -1,4 +1,4 @@
-# G.O.U.L. — GEARS. Operational & Universal Language (`v1.0.0`)
+# G.O.U.L. — GEARS. Operational & Universal Language (`v1.0.1`)
 
 > **Ecossistema:** GEARS. Corporation | GEARS. A.T.O.M. *(Light Atom OS)* | G. Studio  
 > **Autor:** Gabriel Rossi Pereira — Todos os direitos reservados.
@@ -25,7 +25,7 @@ A **Alib** é o repositório nativo de pacotes reutilizáveis do G.O.U.L. (sem g
 - **`rand`** — gerador determinístico de números aleatórios (`rand_next`, `rand_range`)
 - **`time`** — contador de milissegundos e pausas (`time_tick_ms`, `time_sleep_ms`)
 
-## Recursos Suportados (`v1.0.0`)
+## Recursos Suportados (`v1.0.1`)
 - **Tipos:** `i64`, `u64`, `u8`, `f64` (SSE2), `bool`, `*u8`, `*i64`, `void`, `struct` (`ptr.campo`) e arrays (`arr[i]`).
 - **Declarações:** `fn`, `let`, `let mut`, `struct`, `import`, `extern "win64"`.
 - **Controle de fluxo:** `if / else`, `while`, `return`, recursão e escopo léxico por bloco `{ ... }`.

@@ -13,6 +13,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify Independent Stage 0 Bootstrap Build
+        shell: pwsh
+        run: |
+          Set-Location stage0
+          powershell -ExecutionPolicy Bypass -File .\build_stage0.ps1
+          if (-not (Test-Path .\stage0.exe)) { throw "stage0.exe was not generated" }
+          Write-Host "Stage 0 bootstrap binary rebuilt cleanly: $((Get-Item .\stage0.exe).Length) bytes"
+
       - name: Run G.O.U.L. Regression, Edge-Case & Determinism Suite
         shell: pwsh
         run: |

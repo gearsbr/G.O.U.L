@@ -134,10 +134,10 @@ Exemplos:
 ## 9. Modos de Execução e Targets
 - **Execução Direta (Runner):** `goul.exe entrada.gu` (compila em diretório temporário, executa e limpa o executável ao sair).
 - **Compilação AOT:** `goul.exe entrada.gu saida.exe`
-- **Targets suportados pelo emissor:**
-  - `--target=win64` (padrão): PE32+ x86-64 (`.text` em `RVA 0x1000`, `.rdata` em `RVA 0x20000`).
-  - `--target=linux64`: emissor ELF64.
-  - `--target=atom-os`: binário plano *freestanding* para GEARS. A.T.O.M.
+- **Targets no emissor (`stage1.gu`):**
+  - `--target=win64` (**Estável**, padrão): PE32+ x86-64 (`.text` em `RVA 0x1000`, `.rdata` em `RVA 0x20000`).
+  - `--target=linux64` (**Experimental**, emissor implementado): ELF64 x86-64.
+  - `--target=atom-os` (**Experimental**, emissor implementado): binário plano *freestanding* para GEARS. A.T.O.M.
 
 ---
 
