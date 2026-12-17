@@ -1,4 +1,4 @@
-# G.O.U.L. (GEARS. Operational & Universal Language)
+﻿# G.O.U.L. (GEARS. Operational & Universal Language)
 # Ecossistema: GEARS. Corporation | GEARS. Atom (Light Atom OS) | G. Studio
 # Copyright (c) 2026 Gabriel Rossi Pereira / GEARS. Corporation. Todos os direitos reservados.
 
@@ -1357,7 +1357,7 @@ foreach ($rf in $script:ripFixups) {
 $stage0Exe = Build-PE64 ($script:code.ToArray()) $s0Rdata $s0Data $S0_TEXT_RVA $S0_RDATA_RVA $S0_DATA_RVA $S0_RDATA_RVA 40
 
 $hexLines = New-Object System.Collections.Generic.List[string]
-$hexLines.Add("# G.O.U.L. Stage 0 Fase 1B (Core0) Hex-Seed — x86-64 PE64 puro ($($stage0Exe.Length) bytes)")
+$hexLines.Add("# G.O.U.L. Stage 0 Fase 1B (Core0) Hex-Seed - x86-64 PE64 puro ($($stage0Exe.Length) bytes)")
 for ($off=0; $off -lt $stage0Exe.Length; $off += 16) {
     $end = [Math]::Min($off + 16, $stage0Exe.Length)
     $hexLines.Add((($stage0Exe[$off..($end-1)] | ForEach-Object { $_.ToString("X2") }) -join " "))
