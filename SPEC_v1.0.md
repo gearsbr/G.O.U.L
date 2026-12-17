@@ -88,9 +88,10 @@ A linguagem suporta importação modular com deduplicação automática (*includ
 ```goul
 import goul_std;
 import "helper.gu";
-Alib import gears_math
+Alib import math
 ```
-- Ordem previsível de resolução: diretório do arquivo fonte → caminho direto → `std\<mod>.gu` → pacotes `Alib`.
+- Ordem previsível de resolução: diretório do arquivo fonte → caminho direto → `std\<mod>.gu` → `alib\<pkg>\<pkg>.gu` / `alib\<pkg>\mod.gu`.
+- Pacotes genéricos oficiais em `alib/`: `math`, `str`, `io`, `rand` e `time`.
 - Módulos já importados são ignorados automaticamente, evitando colisões de símbolos.
 - Funções duplicadas geram erro explícito de compilação (`Duplicate function definition`).
 

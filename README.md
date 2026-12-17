@@ -6,8 +6,11 @@
 ## Visão Geral
 A **G.O.U.L.** é uma linguagem de programação compilada (AOT), estaticamente tipada, autossuficiente (*self-hosted*) e livre de Garbage Collector, projetada para gerar executáveis nativos minúsculos sem depender de Python, C, GCC, Clang ou MSVC.
 
-## Arquitetura do Compilador (`v1.0.0`)
-- **`stage0/`**: compilador bootstrap inicial em x86-64 puro (`stage0.asm` + `stage0.hex`), chamando diretamente a API nativa `kernel32.dll`.
+## Arquitetura do Compilador (`v1.0.1`)
+- **`stage0/`**: cadeia de bootstrap inicial sem C/LLVM/GCC/MSVC:
+  - `stage0/assemble_stage0.ps1`: micro-assembler PowerShell que gera o código de máquina x86-64 em `stage0/stage0.hex`.
+  - `stage0/build_stage0.ps1`: converte `stage0/stage0.hex` no executável inicial `stage0.exe` (chamando diretamente `kernel32.dll`).
+  - `stage0/stage0.asm`: listagem arquitetural comentada de referência do bootstrap.
 - **`stage1/stage1.gu`**: compilador completo escrito **100% em G.O.U.L.** (Lexer com rastreamento `arquivo:linha:coluna`, Parser, sistema de `import` com deduplicação, Codegen x86-64 + SSE2 respeitando a Microsoft x64 ABI e Emissor PE64 dinâmico).
 - **`bin/goul.exe`**: binário oficial unificado auto-hospedado (runner direto + compilador AOT), com compilação determinística verificada por SHA-256 (`stage2 == stage3`).
 - **`std/goul_std.gu`**: biblioteca padrão (`v2.1`) com Arena allocator, Heap, File I/O, `cli_argc`/`cli_argv`, Paths, Strings, RNG e Units.
