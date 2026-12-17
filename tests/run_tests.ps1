@@ -49,16 +49,27 @@ if ($LASTEXITCODE -eq 0 -and $hangOut -match "Digite apenas UMA letra" -and $han
 }
 
 # Test 6: Bit-for-bit SHA-256 self-hosting determinism (stage2 == stage3)
-.\bin\goul.exe stage1\stage1.gu tests\stage2_det.exe
-.\tests\stage2_det.exe stage1\stage1.gu tests\stage3_det.exe
-$h2 = (Get-FileHash tests\stage2_det.exe -Algorithm SHA256).Hash
-$h3 = (Get-FileHash tests\stage3_det.exe -Algorithm SHA256).Hash
 Remove-Item tests\stage2_det.exe, tests\stage3_det.exe -Force -ErrorAction SilentlyContinue
-if ($h2 -eq $h3) {
-    Write-Output "[PASS] Determinism SHA-256 (stage2 == stage3: $($h2.Substring(0,16))...)"
-    $pass += 1
+& .\bin\goul.exe stage1\stage1.gu tests\stage2_det.exe
+$ec2 = $LASTEXITCODE
+$ec3 = -1
+if ($ec2 -eq 0 -and (Test-Path tests\stage2_det.exe)) {
+    & .\tests\stage2_det.exe stage1\stage1.gu tests\stage3_det.exe
+    $ec3 = $LASTEXITCODE
+}
+if ($ec2 -eq 0 -and $ec3 -eq 0 -and (Test-Path tests\stage2_det.exe) -and (Test-Path tests\stage3_det.exe)) {
+    $h2 = (Get-FileHash tests\stage2_det.exe -Algorithm SHA256).Hash
+    $h3 = (Get-FileHash tests\stage3_det.exe -Algorithm SHA256).Hash
+    Remove-Item tests\stage2_det.exe, tests\stage3_det.exe -Force -ErrorAction SilentlyContinue
+    if ($h2 -eq $h3) {
+        Write-Output "[PASS] Determinism SHA-256 (stage2 == stage3: $($h2.Substring(0,16))...)"
+        $pass += 1
+    } else {
+        Write-Output "[FAIL] Determinism mismatch: $h2 vs $h3"
+    }
 } else {
-    Write-Output "[FAIL] Determinism mismatch: $h2 vs $h3"
+    Remove-Item tests\stage2_det.exe, tests\stage3_det.exe -Force -ErrorAction SilentlyContinue
+    Write-Output "[FAIL] Determinism build failed (stage2_exit=$ec2, stage3_exit=$ec3)"
 }
 
 # Test 7: Edge cases (arithmetic, null-ptr guard, strings, 64KB mem, recursion depth)
@@ -77,5 +88,5 @@ $pass += Run-NegativeTest "Negative: Duplicate function symbol" "fn f() -> i64 {
 
 Pop-Location
 Write-Output ""
-Write-Output "=== SUITE G.O.U.L. v2.2 (.gu): $pass/$total TESTES PASSARAM ==="
+Write-Output "=== SUITE G.O.U.L. v1.0.1 (.gu): $pass/$total TESTES PASSARAM ==="
 if ($pass -ne $total) { exit 1 }
