@@ -1,5 +1,5 @@
-// G.O.U.L. Official 1-Click Installer (written 100% in G.O.U.L.)
-// Installs goul.exe + std/goul_std.gu to C:\GOUL, adds to PATH, and registers .gu in Windows.
+// G.O.U.L. v1.0.1 Official 1-Click Installer (written 100% in G.O.U.L.)
+// Uses PowerShell -EncodedCommand so cmd.exe never misparses pipes or quotes.
 
 extern "win64" fn LoadLibraryA(name: *u8) -> i64;
 extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
@@ -25,11 +25,11 @@ fn main() -> i64 {
     let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
 
     print_ln(h_out, "====================================================", io);
-    print_ln(h_out, "  G.O.U.L. v1.0.0 - Instalador Rapido (GEARS.)", io);
+    print_ln(h_out, "  G.O.U.L. v1.0.1 - Instalador Rapido (GEARS.)", io);
     print_ln(h_out, "====================================================", io);
     print_ln(h_out, "[1/3] Baixando e instalando G.O.U.L. em C:\GOUL ...", io);
 
-    let rc1: i64 = call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command New-Item -ItemType Directory -Path 'C:\GOUL\std' -Force | Out-Null; $z = Join-Path $env:TEMP 'GOUL_v1.0.0_win64.zip'; Invoke-WebRequest -UseBasicParsing 'https://github.com/gearsbr/G.O.U.L/releases/download/v1.0.0/GOUL_v1.0.0_win64.zip' -OutFile $z; Expand-Archive -Path $z -DestinationPath 'C:\GOUL' -Force; Remove-Item $z -Force", 0, 0, 0);
+    let rc1: i64 = call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand JABFAHIAcgBvAHIAQQBjAHQAaQBvAG4AUAByAGUAZgBlAHIAZQBuAGMAZQA9ACcAUwB0AG8AcAAnAAoATgBlAHcALQBJAHQAZQBtACAALQBJAHQAZQBtAFQAeQBwAGUAIABEAGkAcgBlAGMAdABvAHIAeQAgAC0AUABhAHQAaAAgACcAQwA6AFwARwBPAFUATABcAHMAdABkACcALAAnAEMAOgBcAEcATwBVAEwAXABhAHMAcwBlAHQAcwAnACwAJwBDADoAXABHAE8AVQBMAFwAYQBsAGkAYgAnACAALQBGAG8AcgBjAGUAIAB8ACAATwB1AHQALQBOAHUAbABsAAoAJAB6ACAAPQAgAEoAbwBpAG4ALQBQAGEAdABoACAAJABlAG4AdgA6AFQARQBNAFAAIAAnAEcATwBVAEwAXwB2ADEALgAwAC4AMQBfAHcAaQBuADYANAAuAHoAaQBwACcACgBJAG4AdgBvAGsAZQAtAFcAZQBiAFIAZQBxAHUAZQBzAHQAIAAtAFUAcwBlAEIAYQBzAGkAYwBQAGEAcgBzAGkAbgBnACAAJwBoAHQAdABwAHMAOgAvAC8AZwBpAHQAaAB1AGIALgBjAG8AbQAvAGcAZQBhAHIAcwBiAHIALwBHAC4ATwAuAFUALgBMAC8AcgBlAGwAZQBhAHMAZQBzAC8AZABvAHcAbgBsAG8AYQBkAC8AdgAxAC4AMAAuADEALwBHAE8AVQBMAF8AdgAxAC4AMAAuADEAXwB3AGkAbgA2ADQALgB6AGkAcAAnACAALQBPAHUAdABGAGkAbABlACAAJAB6AAoARQB4AHAAYQBuAGQALQBBAHIAYwBoAGkAdgBlACAALQBQAGEAdABoACAAJAB6ACAALQBEAGUAcwB0AGkAbgBhAHQAaQBvAG4AUABhAHQAaAAgACcAQwA6AFwARwBPAFUATAAnACAALQBGAG8AcgBjAGUACgBSAGUAbQBvAHYAZQAtAEkAdABlAG0AIAAkAHoAIAAtAEYAbwByAGMAZQAgAC0ARQByAHIAbwByAEEAYwB0AGkAbwBuACAAUwBpAGwAZQBuAHQAbAB5AEMAbwBuAHQAaQBuAHUAZQA=", 0, 0, 0);
     if rc1 != 0 {
         print_ln(h_out, "[ERRO] Falha ao baixar o pacote. Verifique sua conexao com a internet.", io);
         call_win(fn_sys, "pause", 0, 0, 0);
@@ -37,17 +37,13 @@ fn main() -> i64 {
     }
 
     print_ln(h_out, "[2/3] Configurando PATH do usuario ...", io);
-    call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command $p = [Environment]::GetEnvironmentVariable('Path','User'); if ($p -notlike '*C:\GOUL*') { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';C:\GOUL'), 'User') }", 0, 0, 0);
+    call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand JABwACAAPQAgAFsARQBuAHYAaQByAG8AbgBtAGUAbgB0AF0AOgA6AEcAZQB0AEUAbgB2AGkAcgBvAG4AbQBlAG4AdABWAGEAcgBpAGEAYgBsAGUAKAAnAFAAYQB0AGgAJwAsACcAVQBzAGUAcgAnACkACgBpAGYAIAAoAC0AbgBvAHQAIAAkAHAAKQAgAHsAIAAkAHAAIAA9ACAAJwAnACAAfQAKAGkAZgAgACgAJABwACAALQBuAG8AdABsAGkAawBlACAAJwAqAEMAOgBcAEcATwBVAEwAKgAnACkAIAB7ACAAWwBFAG4AdgBpAHIAbwBuAG0AZQBuAHQAXQA6ADoAUwBlAHQARQBuAHYAaQByAG8AbgBtAGUAbgB0AFYAYQByAGkAYQBiAGwAZQAoACcAUABhAHQAaAAnACwAIAAoACQAcAAuAFQAcgBpAG0ARQBuAGQAKAAnADsAJwApACAAKwAgACcAOwBDADoAXABHAE8AVQBMACcAKQAsACAAJwBVAHMAZQByACcAKQAgAH0A", 0, 0, 0);
 
     print_ln(h_out, "[3/3] Associando extensao .gu, icone e idioma no Windows ...", io);
-    call_win(fn_sys, "reg add HKCU\Software\Classes\.gu /ve /d GOULFile /f >nul", 0, 0, 0);
-    call_win(fn_sys, "reg add HKCU\Software\Classes\GOULFile /ve /d G.O.U.L. /f >nul", 0, 0, 0);
-    call_win(fn_sys, "reg add HKCU\Software\Classes\GOULFile /v FriendlyTypeName /d @C:\GOUL\assets\goul_res.dll,-101 /f >nul", 0, 0, 0);
-    call_win(fn_sys, "reg add HKCU\Software\Classes\GOULFile\DefaultIcon /ve /d C:\GOUL\assets\goul_file.ico,0 /f >nul", 0, 0, 0);
-    call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command $q=[char]34; reg add 'HKCU\Software\Classes\GOULFile\shell\open\command' /ve /d ($q + 'C:\GOUL\goul.exe' + $q + ' ' + $q + '%1' + $q) /f | Out-Null", 0, 0, 0);
+    call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand cgBlAGcAIABhAGQAZAAgAEgASwBDAFUAXABTAG8AZgB0AHcAYQByAGUAXABDAGwAYQBzAHMAZQBzAFwALgBnAHUAIAAvAHYAZQAgAC8AZAAgAEcATwBVAEwARgBpAGwAZQAgAC8AZgAgAHwAIABPAHUAdAAtAE4AdQBsAGwACgByAGUAZwAgAGEAZABkACAASABLAEMAVQBcAFMAbwBmAHQAdwBhAHIAZQBcAEMAbABhAHMAcwBlAHMAXABHAE8AVQBMAEYAaQBsAGUAIAAvAHYAZQAgAC8AZAAgACcARwAuAE8ALgBVAC4ATAAuACAARgBpAGwAZQAnACAALwBmACAAfAAgAE8AdQB0AC0ATgB1AGwAbAAKAHIAZQBnACAAYQBkAGQAIABIAEsAQwBVAFwAUwBvAGYAdAB3AGEAcgBlAFwAQwBsAGEAcwBzAGUAcwBcAEcATwBVAEwARgBpAGwAZQAgAC8AdgAgAEYAcgBpAGUAbgBkAGwAeQBUAHkAcABlAE4AYQBtAGUAIAAvAGQAIAAnAEAAQwA6AFwARwBPAFUATABcAGEAcwBzAGUAdABzAFwAZwBvAHUAbABfAHIAZQBzAC4AZABsAGwALAAtADEAMAAxACcAIAAvAGYAIAB8ACAATwB1AHQALQBOAHUAbABsAAoAcgBlAGcAIABhAGQAZAAgAEgASwBDAFUAXABTAG8AZgB0AHcAYQByAGUAXABDAGwAYQBzAHMAZQBzAFwARwBPAFUATABGAGkAbABlAFwARABlAGYAYQB1AGwAdABJAGMAbwBuACAALwB2AGUAIAAvAGQAIAAnAEMAOgBcAEcATwBVAEwAXABhAHMAcwBlAHQAcwBcAGcAbwB1AGwAXwBmAGkAbABlAC4AaQBjAG8ALAAwACcAIAAvAGYAIAB8ACAATwB1AHQALQBOAHUAbABsAAoAcgBlAGcAIABhAGQAZAAgAEgASwBDAFUAXABTAG8AZgB0AHcAYQByAGUAXABDAGwAYQBzAHMAZQBzAFwARwBPAFUATABGAGkAbABlAFwAcwBoAGUAbABsAFwAbwBwAGUAbgBcAGMAbwBtAG0AYQBuAGQAIAAvAHYAZQAgAC8AZAAgACcAXAAiAEMAOgBcAEcATwBVAEwAXABnAG8AdQBsAC4AZQB4AGUAXAAiACAAXAAiACUAMQBcACIAJwAgAC8AZgAgAHwAIABPAHUAdAAtAE4AdQBsAGwA", 0, 0, 0);
 
     print_ln(h_out, "", io);
-    print_ln(h_out, "[OK] G.O.U.L. v1.0.0 instalado com sucesso em C:\GOUL!", io);
+    print_ln(h_out, "[OK] G.O.U.L. v1.0.1 instalado com sucesso em C:\GOUL!", io);
     print_ln(h_out, "Reabra o terminal e digite 'goul' para abrir o console interativo.", io);
     call_win(fn_sys, "pause", 0, 0, 0);
     return 0;
