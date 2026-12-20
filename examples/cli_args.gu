@@ -1,0 +1,13 @@
+// G.O.U.L. v1.1.0 — Reading CLI arguments (argc/argv) via std/goul_std.gu
+import goul_std;
+
+fn main() -> i64 {
+    let argc: i64 = cli_argc();
+    let buf: *u8 = heap_alloc(256);
+    let len0: i64 = cli_argv(0, buf, 256);
+    heap_free(buf);
+    if argc >= 1 {
+        if len0 > 0 { return 0; }
+    }
+    return 1;
+}

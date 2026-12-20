@@ -384,7 +384,7 @@ fn lex_next(ctx: *u8) -> i64 {
         col = col + 1;
         let rbuf: i64 = load_i64(ctx + 48);
         let mut rlen: i64 = load_i64(ctx + 56);
-        let str_rva: i64 = 0x20000 + rlen;
+        let str_rva: i64 = 0x80000 + rlen;
         let mut sc: i64 = load_u8(src + pos);
         let mut closed: i64 = 0;
         while sc != 0 {
@@ -397,7 +397,16 @@ fn lex_next(ctx: *u8) -> i64 {
                 if sc == 10 {
                     report_error(ctx, "Unterminated string literal");
                 }
-                store_u8(rbuf + rlen, sc);
+                // Safe escape sequences (\n, \r, \t, \0) preserving Windows paths like "std\"
+                let mut emit_c: i64 = sc;
+                if sc == 92 {
+                    let nx: i64 = load_u8(src + pos + 1);
+                    if nx == 110 { emit_c = 10; pos = pos + 1; col = col + 1; } // \n
+                    if nx == 114 { emit_c = 13; pos = pos + 1; col = col + 1; } // \r
+                    if nx == 116 { emit_c = 9;  pos = pos + 1; col = col + 1; } // \t
+                    if nx == 48  { emit_c = 0;  pos = pos + 1; col = col + 1; } // \0
+                }
+                store_u8(rbuf + rlen, emit_c);
                 rlen = rlen + 1;
                 pos = pos + 1;
                 col = col + 1;
@@ -1137,17 +1146,17 @@ fn init_rdata_imports(ctx: *u8) -> i64 {
         if i == 8 { cur = cur + copy_str(rbuf, cur, "LoadLibraryA"); }
         if i == 9 { cur = cur + copy_str(rbuf, cur, "GetProcAddress"); }
         if cur % 2 != 0 { cur = cur + 1; }
-        let hn_rva: i64 = 0x20000 + hn_off;
+        let hn_rva: i64 = 0x80000 + hn_off;
         store_i64(rbuf + 40 + i * 8, hn_rva);
         store_i64(rbuf + 128 + i * 8, hn_rva);
-        if i < 8 { store_i64(ctx + 128 + i * 8, 0x20000 + 128 + i * 8); }
-        if i == 8 { store_i64(ctx + 240, 0x20000 + 128 + i * 8); }
-        if i == 9 { store_i64(ctx + 248, 0x20000 + 128 + i * 8); }
+        if i < 8 { store_i64(ctx + 128 + i * 8, 0x80000 + 128 + i * 8); }
+        if i == 8 { store_i64(ctx + 240, 0x80000 + 128 + i * 8); }
+        if i == 9 { store_i64(ctx + 248, 0x80000 + 128 + i * 8); }
         i = i + 1;
     }
-    put_u32(rbuf, 0,  0x20000 + 40);
-    put_u32(rbuf, 12, 0x20000 + dll_off);
-    put_u32(rbuf, 16, 0x20000 + 128);
+    put_u32(rbuf, 0,  0x80000 + 40);
+    put_u32(rbuf, 12, 0x80000 + dll_off);
+    put_u32(rbuf, 16, 0x80000 + 128);
     store_i64(ctx + 56, 512);
     return 0;
 }
@@ -1179,7 +1188,7 @@ fn write_pe64(ctx: *u8, out_path: *u8) -> i64 {
     put_u32(hdr, 0x7C, 0x200);        // FileAlignment
     put_u16(hdr, 0x80, 6);
     put_u16(hdr, 0x88, 6);
-    put_u32(hdr, 0x90, 0x30000);      // SizeOfImage (192 KB)
+    put_u32(hdr, 0x90, 0xC0000);      // SizeOfImage (768 KB: 508 KB .text + 256 KB .rdata)
     put_u32(hdr, 0x94, 0x200);        // SizeOfHeaders
     let mut subsys: i64 = 3;          // 3 = CUI Console (padrÃ£o)
     if load_i64(ctx + 256) == 3 { subsys = 2; } // --gui -> 2 = IMAGE_SUBSYSTEM_WINDOWS_GUI
@@ -1188,12 +1197,12 @@ fn write_pe64(ctx: *u8, out_path: *u8) -> i64 {
     store_i64(hdr + 0xA0, 0x100000); store_i64(hdr + 0xA8, 0x1000);
     store_i64(hdr + 0xB0, 0x100000); store_i64(hdr + 0xB8, 0x1000);
     put_u32(hdr, 0xC4, 16);
-    put_u32(hdr, 0xD0, 0x20000);      // Import Table RVA
+    put_u32(hdr, 0xD0, 0x80000);      // Import Table RVA
     put_u32(hdr, 0xD4, 40);           // Import Table Size
 
     // Section .text (@ 0x148) â€” 124 KB contÃ­guos (0x1000..0x1FFFF)
     copy_str(hdr, 0x148, ".text");
-    put_u32(hdr, 0x150, 0x1F000);     // VirtualSize
+    put_u32(hdr, 0x150, 0x7F000);     // VirtualSize
     put_u32(hdr, 0x154, 0x1000);      // VirtualAddress
     put_u32(hdr, 0x158, traw);        // SizeOfRawData
     put_u32(hdr, 0x15C, 0x200);       // PointerToRawData
@@ -1202,7 +1211,7 @@ fn write_pe64(ctx: *u8, out_path: *u8) -> i64 {
     // Section .rdata (@ 0x170)
     copy_str(hdr, 0x170, ".rdata");
     put_u32(hdr, 0x178, rlen);
-    put_u32(hdr, 0x17C, 0x20000);
+    put_u32(hdr, 0x17C, 0x80000);
     put_u32(hdr, 0x180, rraw);
     put_u32(hdr, 0x184, 0x200 + traw);
     put_u32(hdr, 0x194, 0xC0000040);
@@ -1716,6 +1725,34 @@ fn main() -> i64 {
             in_path = cmd + p;
             while load_u8(cmd + p) > 32 { p = p + 1; }
         }
+        // Check --version / -v / --help / -h
+        let saved_end: i64 = load_u8(cmd + p);
+        store_u8(cmd + p, 0);
+        let arg1_h: i64 = hash_str(in_path);
+        let mut is_cli_info: i64 = 0;
+        if arg1_h == hash_str("--version") { is_cli_info = 1; }
+        if arg1_h == hash_str("-v") { is_cli_info = 1; }
+        if arg1_h == hash_str("--help") { is_cli_info = 2; }
+        if arg1_h == hash_str("-h") { is_cli_info = 2; }
+        if is_cli_info != 0 {
+            let k32_i: i64 = LoadLibraryA("kernel32.dll");
+            let fn_gsh_i: i64 = GetProcAddress(k32_i, "GetStdHandle");
+            let h_out_i: i64 = call_win(fn_gsh_i, 0 - 11, 0, 0, 0);
+            let io_i: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+            let msg_i: *u8 = "G.O.U.L. v1.1.0 (win64 x86-64) - Self-Hosted AOT Compiler (MIT)\r\n";
+            if is_cli_info == 2 {
+                let hmsg_i: *u8 = "G.O.U.L. v1.1.0 (win64 x86-64) - Self-Hosted AOT Compiler\r\n\r\nUsage:\r\n  goul                       Open interactive REPL\r\n  goul <file.gu>             Compile and run directly\r\n  goul <file.gu> <out.exe>   Compile to native standalone PE64 executable\r\n  goul --version | --help    Show version or help\r\n";
+                let mut hlen_i: i64 = 0;
+                while load_u8(hmsg_i + hlen_i) != 0 { hlen_i = hlen_i + 1; }
+                WriteFile(h_out_i, hmsg_i, hlen_i, io_i, 0);
+                return 0;
+            }
+            let mut mlen_i: i64 = 0;
+            while load_u8(msg_i + mlen_i) != 0 { mlen_i = mlen_i + 1; }
+            WriteFile(h_out_i, msg_i, mlen_i, io_i, 0);
+            return 0;
+        }
+        store_u8(cmd + p, saved_end);
         if load_u8(cmd + p) == 32 {
             store_u8(cmd + p, 0);
             p = p + 1;

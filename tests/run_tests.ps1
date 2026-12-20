@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
 $pass = 0
-$total = 11
+$total = 13
 
 function Run-DirectTest($name, $src, $expected) {
     & .\bin\goul.exe $src
@@ -86,7 +86,29 @@ $pass += Run-NegativeTest "Negative: Missing semicolon" "fn main() -> i64 {`n   
 $pass += Run-NegativeTest "Negative: Unterminated string" "fn main() -> i64 {`n    let s: *u8 = `"unterminated;`n    return 0;`n}" "Unterminated string literal"
 $pass += Run-NegativeTest "Negative: Duplicate function symbol" "fn f() -> i64 { return 1; }`nfn f() -> i64 { return 2; }`nfn main() -> i64 { return f(); }" "Duplicate function definition"
 
+# Test 12: CLI --version and --help flags
+$verOut = (& .\bin\goul.exe --version) -join "`n"
+$hlpOut = (& .\bin\goul.exe --help) -join "`n"
+if ($LASTEXITCODE -eq 0 -and $verOut -match "G\.O\.U\.L\. v1\.1\.0" -and $hlpOut -match "Usage:") {
+    Write-Host "[PASS] CLI Flags (--version & --help) -> exit code 0"
+    $pass += 1
+} else {
+    Write-Host "[FAIL] CLI Flags test failed"
+}
+
+# Test 13: Examples (hello_world with \r\n escapes + recursive fibonacci)
+$hwOut = (& .\bin\goul.exe examples\hello_world.gu) -join "`n"
+$hwEc = $LASTEXITCODE
+& .\bin\goul.exe examples\fibonacci.gu
+$fibEc = $LASTEXITCODE
+if ($hwEc -eq 0 -and $hwOut -match "Hello from G\.O\.U\.L\. v1\.1\.0!" -and $fibEc -eq 55) {
+    Write-Host "[PASS] Examples (hello_world \\r\\n escapes + fib(10)=55) -> ok"
+    $pass += 1
+} else {
+    Write-Host "[FAIL] Examples test failed (hw=$hwEc, fib=$fibEc)"
+}
+
 Pop-Location
 Write-Output ""
-Write-Output "=== SUITE G.O.U.L. v1.0.1 (.gu): $pass/$total TESTES PASSARAM ==="
+Write-Output "=== SUITE G.O.U.L. v1.1.0 (.gu): $pass/$total TESTES PASSARAM ==="
 if ($pass -ne $total) { exit 1 }
