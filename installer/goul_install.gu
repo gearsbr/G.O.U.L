@@ -1,5 +1,6 @@
 // G.O.U.L. v1.2.0 Smart Interactive Installer (written 100% in G.O.U.L.)
-// Writes embedded Base64 setup payload to %TEMP% and executes via PowerShell (zero cmd.exe length limit!).
+// Decodes embedded Base64 setup script to %TEMP%\goul_setup.ps1, verifies ZIP SHA-256,
+// executes via powershell -File (no dynamic eval), and cleans temp files on exit.
 
 extern "win64" fn LoadLibraryA(name: *u8) -> i64;
 extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
@@ -24,10 +25,8 @@ fn append_s(dst: *u8, off: i64, s: *u8) -> i64 {
     return i;
 }
 
-fn print_ln(h: i64, s: *u8, io: *i64) -> i64 {
+fn print_ln(h: i64, s: *u8, io: *i64, nl: *u8) -> i64 {
     WriteFile(h, s, str_len(s), io, 0);
-    let nl: *u8 = VirtualAlloc(0, 4, 0x3000, 4);
-    store_u8(nl, 13); store_u8(nl + 1, 10);
     WriteFile(h, nl, 2, io, 0);
     return 0;
 }
@@ -38,35 +37,61 @@ fn main() -> i64 {
     let fn_gsh: i64 = GetProcAddress(k32, "GetStdHandle");
     let fn_tmp: i64 = GetProcAddress(k32, "GetTempPathA");
     let fn_del: i64 = GetProcAddress(k32, "DeleteFileA");
+    let fn_vf: i64  = GetProcAddress(k32, "VirtualFree");
     let fn_sys: i64 = GetProcAddress(crt, "system");
-    let h_out: i64 = call_win(fn_gsh, 0 - 11, 0, 0, 0);
+    let h_out: i64 = call_win(fn_gsh, -11, 0, 0, 0);
     let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    let nl: *u8 = VirtualAlloc(0, 4, 0x3000, 4);
+    store_u8(nl, 13); store_u8(nl + 1, 10);
 
-    print_ln(h_out, "====================================================", io);
-    print_ln(h_out, "  G.O.U.L. v1.2.0 - Instalador Oficial (GEARS.)", io);
-    print_ln(h_out, "====================================================", io);
-    print_ln(h_out, "", io);
+    print_ln(h_out, "====================================================", io, nl);
+    print_ln(h_out, "  G.O.U.L. v1.2.0 - Instalador Oficial (GEARS.)", io, nl);
+    print_ln(h_out, "====================================================", io, nl);
+    print_ln(h_out, "", io, nl);
 
     let b64_path: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+    let ps1_path: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
     let tlen: i64 = call_win(fn_tmp, 260, b64_path, 0, 0);
     append_s(b64_path, tlen, "goul_setup.b64");
+    call_win(fn_tmp, 260, ps1_path, 0, 0);
+    append_s(ps1_path, tlen, "goul_setup.ps1");
 
-    let payload: *u8 = "JEVycm9yQWN0aW9uUHJlZmVyZW5jZSA9ICdTdG9wJwokdXJsID0gJ2h0dHBzOi8vZ2l0aHViLmNvbS9nZWFyc2JyL0cuTy5VLkwvcmVsZWFzZXMvZG93bmxvYWQvdjEuMC4xL0dPVUxfdjEuMC4xX3dpbjY0LnppcCcKJGV4aXN0aW5nID0gJG51bGwKdHJ5IHsKICAkY21kVmFsID0gKEdldC1JdGVtUHJvcGVydHkgLVBhdGggJ0hLQ1U6XFNvZnR3YXJlXENsYXNzZXNcR09VTEZpbGVcc2hlbGxcb3Blblxjb21tYW5kJyAtRXJyb3JBY3Rpb24gU2lsZW50bHlDb250aW51ZSkuJyhkZWZhdWx0KScKICBpZiAoJGNtZFZhbCAtbWF0Y2ggJyIoW14iXStcXGdvdWxcLmV4ZSkiJykgewogICAgJGRpciA9IFNwbGl0LVBhdGggLVBhcmVudCAkTWF0Y2hlc1sxXQogICAgaWYgKFRlc3QtUGF0aCAoSm9pbi1QYXRoICRkaXIgJ2dvdWwuZXhlJykpIHsgJGV4aXN0aW5nID0gJGRpciB9CiAgfQp9IGNhdGNoIHt9CmlmICgtbm90ICRleGlzdGluZyAtYW5kIChUZXN0LVBhdGggJ0M6XEdPVUxcZ291bC5leGUnKSkgeyAkZXhpc3RpbmcgPSAnQzpcR09VTCcgfQokaW5zdGFsbERpciA9ICdDOlxHT1VMJwokYWN0aW9uID0gJ2luc3RhbGwnCmlmICgkZXhpc3RpbmcpIHsKICBXcml0ZS1Ib3N0ICIgIFtERVRFQ1RBRE9dIEcuTy5VLkwuIGphIGVzdGEgaW5zdGFsYWRvIGVtOiAkZXhpc3RpbmciIC1Gb3JlZ3JvdW5kQ29sb3IgQ3lhbgogIFdyaXRlLUhvc3QgIiIKICBXcml0ZS1Ib3N0ICIgIFsxXSBBdHVhbGl6YXIgLyBSZXBhcmFyIGVtICRleGlzdGluZyIKICBXcml0ZS1Ib3N0ICIgIFsyXSBJbnN0YWxhciBlbSBvdXRyYSBwYXN0YSIKICBXcml0ZS1Ib3N0ICIgIFszXSBEZXNpbnN0YWxhciBHLk8uVS5MLiIKICBXcml0ZS1Ib3N0ICIiCiAgJG9wdCA9IFJlYWQtSG9zdCAiICBFc2NvbGhhIHVtYSBvcGNhbyBbMS0zXSAoUGFkcmFvOiAxKSIKICBpZiAoJG9wdCAtZXEgJzMnKSB7ICRhY3Rpb24gPSAndW5pbnN0YWxsJzsgJGluc3RhbGxEaXIgPSAkZXhpc3RpbmcgfQogIGVsc2VpZiAoJG9wdCAtZXEgJzInKSB7CiAgICAkY3VzdG9tID0gUmVhZC1Ib3N0ICIgIERpZ2l0ZSBhIG5vdmEgcGFzdGEgZGUgaW5zdGFsYWNhbyAoRXg6IEQ6XEdPVUwpIgogICAgaWYgKCRjdXN0b20uVHJpbSgpKSB7ICRpbnN0YWxsRGlyID0gJGN1c3RvbS5UcmltKCkuVHJpbUVuZCgnXCcpIH0KICB9IGVsc2UgeyAkaW5zdGFsbERpciA9ICRleGlzdGluZyB9Cn0gZWxzZSB7CiAgV3JpdGUtSG9zdCAiICBQYXN0YSBwYWRyYW8gZGUgaW5zdGFsYWNhbzogQzpcR09VTCIgLUZvcmVncm91bmRDb2xvciBDeWFuCiAgJGN1c3RvbSA9IFJlYWQtSG9zdCAiICBQcmVzc2lvbmUgRU5URVIgcGFyYSBhY2VpdGFyIG91IGRpZ2l0ZSBvdXRybyBjYW1pbmhvIgogIGlmICgkY3VzdG9tLlRyaW0oKSkgeyAkaW5zdGFsbERpciA9ICRjdXN0b20uVHJpbSgpLlRyaW1FbmQoJ1wnKSB9Cn0KaWYgKCRhY3Rpb24gLWVxICd1bmluc3RhbGwnKSB7CiAgV3JpdGUtSG9zdCAiYG5bMS8yXSBSZW1vdmVuZG8gYXJxdWl2b3MgZGUgJGluc3RhbGxEaXIgLi4uIgogIGlmIChUZXN0LVBhdGggJGluc3RhbGxEaXIpIHsgUmVtb3ZlLUl0ZW0gJGluc3RhbGxEaXIgLVJlY3Vyc2UgLUZvcmNlIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlIH0KICBXcml0ZS1Ib3N0ICJbMi8yXSBMaW1wYW5kbyBQQVRIIGUgYXNzb2NpYWNhbyAuZ3UgLi4uIgogICRwID0gW0Vudmlyb25tZW50XTo6R2V0RW52aXJvbm1lbnRWYXJpYWJsZSgnUGF0aCcsJ1VzZXInKQogIGlmICgkcCkgewogICAgJHBhcnRzID0gKCRwIC1zcGxpdCAnOycpIHwgV2hlcmUtT2JqZWN0IHsgJF8gLWFuZCAoJF8gLW5lICRpbnN0YWxsRGlyKSB9CiAgICBbRW52aXJvbm1lbnRdOjpTZXRFbnZpcm9ubWVudFZhcmlhYmxlKCdQYXRoJywgKCRwYXJ0cyAtam9pbiAnOycpLCAnVXNlcicpCiAgfQogIHJlZyBkZWxldGUgSEtDVVxTb2Z0d2FyZVxDbGFzc2VzXC5ndSAvZiAyPiRudWxsIHwgT3V0LU51bGwKICByZWcgZGVsZXRlIEhLQ1VcU29mdHdhcmVcQ2xhc3Nlc1xHT1VMRmlsZSAvZiAyPiRudWxsIHwgT3V0LU51bGwKICBXcml0ZS1Ib3N0ICJgbltPS10gRy5PLlUuTC4gZGVzaW5zdGFsYWRvIGNvbSBzdWNlc3NvISIgLUZvcmVncm91bmRDb2xvciBHcmVlbgogIGV4aXQgMAp9CldyaXRlLUhvc3QgImBuWzEvM10gQmFpeGFuZG8gZSBpbnN0YWxhbmRvIEcuTy5VLkwuIHYxLjAuMSBlbSAkaW5zdGFsbERpciAuLi4iCk5ldy1JdGVtIC1JdGVtVHlwZSBEaXJlY3RvcnkgLVBhdGggIiRpbnN0YWxsRGlyXHN0ZCIsIiRpbnN0YWxsRGlyXGFzc2V0cyIsIiRpbnN0YWxsRGlyXGFsaWIiIC1Gb3JjZSB8IE91dC1OdWxsCiR6ID0gSm9pbi1QYXRoICRlbnY6VEVNUCAnR09VTF92MS4wLjFfd2luNjQuemlwJwpJbnZva2UtV2ViUmVxdWVzdCAtVXNlQmFzaWNQYXJzaW5nICR1cmwgLU91dEZpbGUgJHoKRXhwYW5kLUFyY2hpdmUgLVBhdGggJHogLURlc3RpbmF0aW9uUGF0aCAkaW5zdGFsbERpciAtRm9yY2UKUmVtb3ZlLUl0ZW0gJHogLUZvcmNlIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlCldyaXRlLUhvc3QgIlsyLzNdIENvbmZpZ3VyYW5kbyBQQVRIIGRvIHVzdWFyaW8gKCRpbnN0YWxsRGlyKSAuLi4iCiRwID0gW0Vudmlyb25tZW50XTo6R2V0RW52aXJvbm1lbnRWYXJpYWJsZSgnUGF0aCcsJ1VzZXInKQppZiAoLW5vdCAkcCkgeyAkcCA9ICcnIH0KaWYgKCRwIC1ub3RsaWtlICIqJGluc3RhbGxEaXIqIikgeyBbRW52aXJvbm1lbnRdOjpTZXRFbnZpcm9ubWVudFZhcmlhYmxlKCdQYXRoJywgKCRwLlRyaW1FbmQoJzsnKSArICc7JyArICRpbnN0YWxsRGlyKSwgJ1VzZXInKSB9CldyaXRlLUhvc3QgIlszLzNdIEFzc29jaWFuZG8gZXh0ZW5zYW8gLmd1LCBpY29uZSBlIGlkaW9tYSBubyBXaW5kb3dzIC4uLiIKcmVnIGFkZCBIS0NVXFNvZnR3YXJlXENsYXNzZXNcLmd1IC92ZSAvZCBHT1VMRmlsZSAvZiB8IE91dC1OdWxsCnJlZyBhZGQgSEtDVVxTb2Z0d2FyZVxDbGFzc2VzXEdPVUxGaWxlIC92ZSAvZCAnRy5PLlUuTC4gRmlsZScgL2YgfCBPdXQtTnVsbApyZWcgYWRkIEhLQ1VcU29mdHdhcmVcQ2xhc3Nlc1xHT1VMRmlsZSAvdiBGcmllbmRseVR5cGVOYW1lIC9kICJAJGluc3RhbGxEaXJcYXNzZXRzXGdvdWxfcmVzLmRsbCwtMTAxIiAvZiB8IE91dC1OdWxsCnJlZyBhZGQgSEtDVVxTb2Z0d2FyZVxDbGFzc2VzXEdPVUxGaWxlXERlZmF1bHRJY29uIC92ZSAvZCAiJGluc3RhbGxEaXJcYXNzZXRzXGdvdWxfZmlsZS5pY28sMCIgL2YgfCBPdXQtTnVsbAokcSA9IFtjaGFyXTM0CnJlZyBhZGQgSEtDVVxTb2Z0d2FyZVxDbGFzc2VzXEdPVUxGaWxlXHNoZWxsXG9wZW5cY29tbWFuZCAvdmUgL2QgIiRxJGluc3RhbGxEaXJcZ291bC5leGUkcSAkcSUxJHEiIC9mIHwgT3V0LU51bGwKV3JpdGUtSG9zdCAiYG5bT0tdIEcuTy5VLkwuIHYxLjAuMSBpbnN0YWxhZG8gY29tIHN1Y2Vzc28gZW0gJGluc3RhbGxEaXIhIiAtRm9yZWdyb3VuZENvbG9yIEdyZWVuCldyaXRlLUhvc3QgIlJlYWJyYSBvIHRlcm1pbmFsIGUgZGlnaXRlICdnb3VsJyBwYXJhIGFicmlyIG8gY29uc29sZSBpbnRlcmF0aXZvLiI=";
+    let payload: *u8 = "JEVycm9yQWN0aW9uUHJlZmVyZW5jZSA9ICdTdG9wJwokYmFzZVVybCA9ICdodHRwczovL2dpdGh1Yi5jb20vZ2VhcnNici9HLk8uVS5ML3JlbGVhc2VzL2Rvd25sb2FkL3YxLjIuMCcKJHppcFVybCA9ICIkYmFzZVVybC9HT1VMX3YxLjIuMF93aW42NC56aXAiCiRzaGFVcmwgPSAiJGJhc2VVcmwvR09VTF92MS4yLjBfd2luNjQuc2hhMjU2IgokZXhpc3RpbmcgPSAkbnVsbAp0cnkgewogICRjbWRWYWwgPSAoR2V0LUl0ZW1Qcm9wZXJ0eSAtUGF0aCAnSEtDVTpcU29mdHdhcmVcQ2xhc3Nlc1xHT1VMRmlsZVxzaGVsbFxvcGVuXGNvbW1hbmQnIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlKS4nKGRlZmF1bHQpJwogIGlmICgkY21kVmFsIC1tYXRjaCAnIihbXiJdK1xcZ291bFwuZXhlKSInKSB7CiAgICAkZGlyID0gU3BsaXQtUGF0aCAtUGFyZW50ICRNYXRjaGVzWzFdCiAgICBpZiAoVGVzdC1QYXRoIChKb2luLVBhdGggJGRpciAnZ291bC5leGUnKSkgeyAkZXhpc3RpbmcgPSAkZGlyIH0KICB9Cn0gY2F0Y2gge30KaWYgKC1ub3QgJGV4aXN0aW5nIC1hbmQgKFRlc3QtUGF0aCAnQzpcR09VTFxnb3VsLmV4ZScpKSB7ICRleGlzdGluZyA9ICdDOlxHT1VMJyB9CiRpbnN0YWxsRGlyID0gJ0M6XEdPVUwnCiRhY3Rpb24gPSAnaW5zdGFsbCcKaWYgKCRleGlzdGluZykgewogIFdyaXRlLUhvc3QgIiAgW0RFVEVDVEFET10gRy5PLlUuTC4gamEgZXN0YSBpbnN0YWxhZG8gZW06ICRleGlzdGluZyIgLUZvcmVncm91bmRDb2xvciBDeWFuCiAgV3JpdGUtSG9zdCAiIgogIFdyaXRlLUhvc3QgIiAgWzFdIEF0dWFsaXphciAvIFJlcGFyYXIgZW0gJGV4aXN0aW5nIgogIFdyaXRlLUhvc3QgIiAgWzJdIEluc3RhbGFyIGVtIG91dHJhIHBhc3RhIgogIFdyaXRlLUhvc3QgIiAgWzNdIERlc2luc3RhbGFyIEcuTy5VLkwuIgogIFdyaXRlLUhvc3QgIiIKICAkb3B0ID0gUmVhZC1Ib3N0ICIgIEVzY29saGEgdW1hIG9wY2FvIFsxLTNdIChQYWRyYW86IDEpIgogIGlmICgkb3B0IC1lcSAnMycpIHsgJGFjdGlvbiA9ICd1bmluc3RhbGwnOyAkaW5zdGFsbERpciA9ICRleGlzdGluZyB9CiAgZWxzZWlmICgkb3B0IC1lcSAnMicpIHsKICAgICRjdXN0b20gPSBSZWFkLUhvc3QgIiAgRGlnaXRlIGEgbm92YSBwYXN0YSBkZSBpbnN0YWxhY2FvIChFeDogRDpcR09VTCkiCiAgICBpZiAoJGN1c3RvbS5UcmltKCkpIHsgJGluc3RhbGxEaXIgPSAkY3VzdG9tLlRyaW0oKS5UcmltRW5kKCdcJykgfQogIH0gZWxzZSB7ICRpbnN0YWxsRGlyID0gJGV4aXN0aW5nIH0KfSBlbHNlIHsKICBXcml0ZS1Ib3N0ICIgIFBhc3RhIHBhZHJhbyBkZSBpbnN0YWxhY2FvOiBDOlxHT1VMIiAtRm9yZWdyb3VuZENvbG9yIEN5YW4KICAkY3VzdG9tID0gUmVhZC1Ib3N0ICIgIFByZXNzaW9uZSBFTlRFUiBwYXJhIGFjZWl0YXIgb3UgZGlnaXRlIG91dHJvIGNhbWluaG8iCiAgaWYgKCRjdXN0b20uVHJpbSgpKSB7ICRpbnN0YWxsRGlyID0gJGN1c3RvbS5UcmltKCkuVHJpbUVuZCgnXCcpIH0KfQppZiAoJGFjdGlvbiAtZXEgJ3VuaW5zdGFsbCcpIHsKICBXcml0ZS1Ib3N0ICJgblsxLzJdIFJlbW92ZW5kbyBhcnF1aXZvcyBkZSAkaW5zdGFsbERpciAuLi4iCiAgaWYgKFRlc3QtUGF0aCAkaW5zdGFsbERpcikgeyBSZW1vdmUtSXRlbSAkaW5zdGFsbERpciAtUmVjdXJzZSAtRm9yY2UgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUgfQogIFdyaXRlLUhvc3QgIlsyLzJdIExpbXBhbmRvIFBBVEggZSBhc3NvY2lhY2FvIC5ndSAuLi4iCiAgJHAgPSBbRW52aXJvbm1lbnRdOjpHZXRFbnZpcm9ubWVudFZhcmlhYmxlKCdQYXRoJywnVXNlcicpCiAgaWYgKCRwKSB7CiAgICAkcGFydHMgPSAoJHAgLXNwbGl0ICc7JykgfCBXaGVyZS1PYmplY3QgeyAkXyAtYW5kICgkXyAtbmUgJGluc3RhbGxEaXIpIH0KICAgIFtFbnZpcm9ubWVudF06OlNldEVudmlyb25tZW50VmFyaWFibGUoJ1BhdGgnLCAoJHBhcnRzIC1qb2luICc7JyksICdVc2VyJykKICB9CiAgcmVnIGRlbGV0ZSBIS0NVXFNvZnR3YXJlXENsYXNzZXNcLmd1IC9mIDI+JG51bGwgfCBPdXQtTnVsbAogIHJlZyBkZWxldGUgSEtDVVxTb2Z0d2FyZVxDbGFzc2VzXEdPVUxGaWxlIC9mIDI+JG51bGwgfCBPdXQtTnVsbAogIFdyaXRlLUhvc3QgImBuW09LXSBHLk8uVS5MLiBkZXNpbnN0YWxhZG8gY29tIHN1Y2Vzc28hIiAtRm9yZWdyb3VuZENvbG9yIEdyZWVuCiAgZXhpdCAwCn0KJHogPSBKb2luLVBhdGggJGVudjpURU1QICdHT1VMX3YxLjIuMF93aW42NC56aXAnCiRzZiA9IEpvaW4tUGF0aCAkZW52OlRFTVAgJ0dPVUxfdjEuMi4wX3dpbjY0LnNoYTI1NicKdHJ5IHsKICBXcml0ZS1Ib3N0ICJgblsxLzRdIEJhaXhhbmRvIEcuTy5VLkwuIHYxLjIuMCBlIGNoZWNrc3VtIFNIQS0yNTYgLi4uIgogIEludm9rZS1XZWJSZXF1ZXN0IC1Vc2VCYXNpY1BhcnNpbmcgJHppcFVybCAtT3V0RmlsZSAkegogIEludm9rZS1XZWJSZXF1ZXN0IC1Vc2VCYXNpY1BhcnNpbmcgJHNoYVVybCAtT3V0RmlsZSAkc2YKICBXcml0ZS1Ib3N0ICJbMi80XSBWZXJpZmljYW5kbyBpbnRlZ3JpZGFkZSBTSEEtMjU2IC4uLiIKICAkc2hhVGV4dCA9IFtJTy5GaWxlXTo6UmVhZEFsbFRleHQoJHNmKQogICRleHBlY3RlZCA9ICcnCiAgZm9yZWFjaCAoJGxuIGluICgkc2hhVGV4dCAtc3BsaXQgImByP2BuIikpIHsKICAgIGlmICgkbG4gLW1hdGNoICcoWzAtOUEtRmEtZl17NjR9KS4qR09VTF92MVwuMlwuMF93aW42NFwuemlwJykgeyAkZXhwZWN0ZWQgPSAkTWF0Y2hlc1sxXS5Ub1VwcGVyKCk7IGJyZWFrIH0KICB9CiAgaWYgKC1ub3QgJGV4cGVjdGVkKSB7IHRocm93ICJDaGVja3N1bSBTSEEtMjU2IHBhcmEgR09VTF92MS4yLjBfd2luNjQuemlwIG5hbyBlbmNvbnRyYWRvLiIgfQogICRhY3R1YWwgPSAoR2V0LUZpbGVIYXNoICR6IC1BbGdvcml0aG0gU0hBMjU2KS5IYXNoLlRvVXBwZXIoKQogIGlmICgkYWN0dWFsIC1uZSAkZXhwZWN0ZWQpIHsgdGhyb3cgIlNIQS0yNTYgZGl2ZXJnZW50ZSEgRXNwZXJhZG86ICRleHBlY3RlZCB8IE9idGlkbzogJGFjdHVhbCIgfQogIFdyaXRlLUhvc3QgIiAgW09LXSBTSEEtMjU2IHZlcmlmaWNhZG86ICQoJGFjdHVhbC5TdWJzdHJpbmcoMCwxNikpLi4uIiAtRm9yZWdyb3VuZENvbG9yIEdyZWVuCiAgTmV3LUl0ZW0gLUl0ZW1UeXBlIERpcmVjdG9yeSAtUGF0aCAiJGluc3RhbGxEaXJcc3RkIiwiJGluc3RhbGxEaXJcYXNzZXRzIiwiJGluc3RhbGxEaXJcYWxpYiIgLUZvcmNlIHwgT3V0LU51bGwKICBFeHBhbmQtQXJjaGl2ZSAtUGF0aCAkeiAtRGVzdGluYXRpb25QYXRoICRpbnN0YWxsRGlyIC1Gb3JjZQogIFdyaXRlLUhvc3QgIlszLzRdIENvbmZpZ3VyYW5kbyBQQVRIIGRvIHVzdWFyaW8gKCRpbnN0YWxsRGlyKSAuLi4iCiAgJHAgPSBbRW52aXJvbm1lbnRdOjpHZXRFbnZpcm9ubWVudFZhcmlhYmxlKCdQYXRoJywnVXNlcicpCiAgaWYgKC1ub3QgJHApIHsgJHAgPSAnJyB9CiAgaWYgKCRwIC1ub3RsaWtlICIqJGluc3RhbGxEaXIqIikgeyBbRW52aXJvbm1lbnRdOjpTZXRFbnZpcm9ubWVudFZhcmlhYmxlKCdQYXRoJywgKCRwLlRyaW1FbmQoJzsnKSArICc7JyArICRpbnN0YWxsRGlyKSwgJ1VzZXInKSB9CiAgV3JpdGUtSG9zdCAiWzQvNF0gQXNzb2NpYW5kbyBleHRlbnNhbyAuZ3UsIGljb25lIGUgaWRpb21hIG5vIFdpbmRvd3MgLi4uIgogIHJlZyBhZGQgSEtDVVxTb2Z0d2FyZVxDbGFzc2VzXC5ndSAvdmUgL2QgR09VTEZpbGUgL2YgfCBPdXQtTnVsbAogIHJlZyBhZGQgSEtDVVxTb2Z0d2FyZVxDbGFzc2VzXEdPVUxGaWxlIC92ZSAvZCAnRy5PLlUuTC4gRmlsZScgL2YgfCBPdXQtTnVsbAogIHJlZyBhZGQgSEtDVVxTb2Z0d2FyZVxDbGFzc2VzXEdPVUxGaWxlIC92IEZyaWVuZGx5VHlwZU5hbWUgL2QgIkAkaW5zdGFsbERpclxhc3NldHNcZ291bF9yZXMuZGxsLC0xMDEiIC9mIHwgT3V0LU51bGwKICByZWcgYWRkIEhLQ1VcU29mdHdhcmVcQ2xhc3Nlc1xHT1VMRmlsZVxEZWZhdWx0SWNvbiAvdmUgL2QgIiRpbnN0YWxsRGlyXGFzc2V0c1xnb3VsX2ZpbGUuaWNvLDAiIC9mIHwgT3V0LU51bGwKICAkcSA9IFtjaGFyXTM0CiAgcmVnIGFkZCBIS0NVXFNvZnR3YXJlXENsYXNzZXNcR09VTEZpbGVcc2hlbGxcb3Blblxjb21tYW5kIC92ZSAvZCAiJHEkaW5zdGFsbERpclxnb3VsLmV4ZSRxICRxJTEkcSIgL2YgfCBPdXQtTnVsbAogIFdyaXRlLUhvc3QgImBuW09LXSBHLk8uVS5MLiB2MS4yLjAgaW5zdGFsYWRvIGNvbSBzdWNlc3NvIGVtICRpbnN0YWxsRGlyISIgLUZvcmVncm91bmRDb2xvciBHcmVlbgogIFdyaXRlLUhvc3QgIlJlYWJyYSBvIHRlcm1pbmFsIGUgZGlnaXRlICdnb3VsJyBwYXJhIGFicmlyIG8gY29uc29sZSBpbnRlcmF0aXZvLiIKfSBmaW5hbGx5IHsKICBSZW1vdmUtSXRlbSAkeiwkc2YgLUZvcmNlIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlCn0=";
     let hf: i64 = CreateFileA(b64_path, 0x40000000, 0, 0, 2, 0x80, 0);
-    if hf == 0 - 1 {
-        print_ln(h_out, "[ERRO] Nao foi possivel criar arquivo temporario.", io);
+    if hf == -1 {
+        print_ln(h_out, "[ERRO] Nao foi possivel criar arquivo temporario.", io, nl);
         call_win(fn_sys, "pause", 0, 0, 0);
         return 1;
     }
     WriteFile(hf, payload, str_len(payload), io, 0);
     CloseHandle(hf);
 
-    let rc: i64 = call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command $b=[IO.File]::ReadAllText((Join-Path $env:TEMP 'goul_setup.b64')); $s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)); Invoke-Expression $s", 0, 0, 0);
-    call_win(fn_del, b64_path, 0, 0, 0);
-    if rc != 0 {
-        print_ln(h_out, "[ERRO] A operacao foi interrompida.", io);
+    let dec_rc: i64 = call_win(fn_sys, "powershell -NoProfile -ExecutionPolicy Bypass -Command [IO.File]::WriteAllBytes((Join-Path $env:TEMP 'goul_setup.ps1'),[Convert]::FromBase64String([IO.File]::ReadAllText((Join-Path $env:TEMP 'goul_setup.b64'))))", 0, 0, 0);
+    let mut rc: i64 = dec_rc;
+    if dec_rc == 0 {
+        let run_cmd: *u8 = VirtualAlloc(0, 512, 0x3000, 4);
+        let mut p: i64 = 0;
+        p = p + append_s(run_cmd, p, "powershell -NoProfile -ExecutionPolicy Bypass -File ");
+        store_u8(run_cmd + p, 34); p = p + 1;
+        p = p + append_s(run_cmd, p, ps1_path);
+        store_u8(run_cmd + p, 34); p = p + 1;
+        store_u8(run_cmd + p, 0);
+        rc = call_win(fn_sys, run_cmd, 0, 0, 0);
+        if fn_vf != 0 { call_win(fn_vf, run_cmd, 0, 0x8000, 0); }
     }
-    print_ln(h_out, "", io);
+
+    call_win(fn_del, b64_path, 0, 0, 0);
+    call_win(fn_del, ps1_path, 0, 0, 0);
+    if rc != 0 {
+        print_ln(h_out, "[ERRO] A operacao foi interrompida.", io, nl);
+    }
+    print_ln(h_out, "", io, nl);
+    if fn_vf != 0 {
+        call_win(fn_vf, b64_path, 0, 0x8000, 0);
+        call_win(fn_vf, ps1_path, 0, 0x8000, 0);
+        call_win(fn_vf, nl, 0, 0x8000, 0);
+        call_win(fn_vf, io, 0, 0x8000, 0);
+    }
     call_win(fn_sys, "pause", 0, 0, 0);
     return rc;
 }

@@ -143,18 +143,19 @@ Exemplos:
 
 ---
 
-## 10. Matriz de Estabilidade (`v1.0` Estável vs. Experimental)
+## 10. Matriz de Estabilidade (`v1.2.0` Estável vs. Experimental)
 
-### Estável (Garantido em `v1.0`)
+### Estável (Garantido em `v1.2.0`)
 - Tipos primitivos: `i64`, `u64`, `u8`, `f64` (SSE2), `bool`, `*u8`, `*i64`, `void`.
 - `struct`, acesso `ptr.campo` e indexação `arr[i]`.
-- `fn`, recursão, `let`, `let mut`, `if / else`, `while`, `return`, escopo léxico por bloco e stack frame dinâmico.
+- Operadores aritméticos (`+`, `-`, `*`, `/`, `%`), comparação (`==`, `!=`, `<`, `>`, `<=`, `>=`), unários (`-expr`, `!expr`) e lógicos com *short-circuit* (`&&`, `||`).
+- `fn`, recursão, Win64 ABI até 10 parâmetros, `let`, `let mut`, `if / else`, `while`, `return`, escopo léxico por bloco e stack frame dinâmico.
 - Intrínsecas `load_u8`, `store_u8`, `load_i64`, `store_i64`.
-- Sistema de módulos `import` / `Alib import` com deduplicação e detecção de conflitos.
+- Sistema de módulos `import` / `Alib import` com deduplicação, detecção de conflitos e fallback `C:\GOUL\`.
 - `extern "win64"` + `LoadLibraryA` / `GetProcAddress` / `call_win`.
-- Target `win64` (PE64) e execução direta `.gu` / `.gap`.
-- Compilação determinística self-hosted (`stage2 == stage3`) e diagnósticos `arquivo:linha:coluna`.
-- Biblioteca padrão `std/goul_std.gu` (Arena, Paths, Strings, RNG, Units).
+- Target `win64` (PE64) e execução direta `.gu` / `.gap`, com caminhos entre aspas/espaços na CLI.
+- Compilação determinística self-hosted (`stage2 == stage3`) e diagnósticos `arquivo:linha:coluna` (incluindo `Undeclared variable` e `Unresolved function symbol`).
+- Biblioteca padrão `std/goul_std.gu` (Arena, Heap, Paths, Strings, RNG, Units, CLI) e 8 pacotes genéricos `alib/` (`math`, `str`, `io`, `rand`, `time`, `term`, `log`, `mem`).
 
 ### Experimental / Planejado (Sujeito a mudanças)
 - Targets `--target=linux64` (ELF64) e `--target=atom-os` (Flat Binary).

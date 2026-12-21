@@ -15,7 +15,11 @@ A **G.O.U.L.** é uma linguagem de programação compilada (AOT), estaticamente 
 - **`bin/goul.exe`**: binário oficial unificado auto-hospedado (runner direto + compilador AOT), com compilação determinística verificada por SHA-256 (`stage2 == stage3`).
 - **`std/goul_std.gu`**: biblioteca padrão (`v2.1`) com Arena allocator, Heap, File I/O, `cli_argc`/`cli_argv`, Paths, Strings, RNG e Units.
 - **`alib/`**: biblioteca modular nativa de 8 pacotes genéricos (`math`, `str`, `io`, `rand`, `time`, `term`, `log`, `mem`) importados diretamente com `Alib import <pacote>`.
-- **`SPEC_v1.0.md`**: especificação congelada da linguagem (`v1.0`), definindo recursos estáveis vs. experimentais.
+- **`SPEC.md`**: especificação oficial da linguagem (`v1.2.0`), definindo recursos estáveis vs. experimentais.
+
+### Fronteira `std/` vs. `alib/`
+- **`std/goul_std.gu` (infraestrutura de sistema):** fornece alocador Arena, heap, CLI (`cli_argc`/`cli_argv`), manipulação de caminhos, arquivos binários e unidades de engenharia.
+- **`alib/` (pacotes modulares leves):** 8 módulos independentes (`math`, `str`, `io`, `rand`, `time`, `term`, `log`, `mem`) importados sob demanda com `Alib import <pacote>`, sem colisão de símbolos com `std/goul_std.gu`.
 
 ## Biblioteca Modular (`alib/`)
 A **Alib** é o repositório nativo de pacotes reutilizáveis do G.O.U.L. (sem gerenciador externo):

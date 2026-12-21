@@ -1,4 +1,4 @@
-name: G.O.U.L. CI (Regression & SHA-256 Determinism)
+name: G.O.U.L. CI (Bootstrap, Regression & Distribution)
 
 on:
   push:
@@ -27,7 +27,30 @@ jobs:
           if ($hAsm -ne $hHex) { throw "Stage 0 mismatch: $hAsm vs $hHex" }
           Write-Host "[PASS] Full Stage 0 Bootstrap verified (assemble == hex SHA-256: $($hAsm.Substring(0,16))...)"
 
-      - name: Run G.O.U.L. Regression, Edge-Case & Determinism Suite
+      - name: Run G.O.U.L. Regression, ABI, Installer & Determinism Suite (25/25)
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File .\tests\run_tests.ps1
+
+      - name: Verify Distribution ZIP Structure & Clean Install Smoke Test
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "goul_pkg_stage"
+          $zip = Join-Path $env:RUNNER_TEMP "GOUL_ci_win64.zip"
+          $dest = Join-Path $env:RUNNER_TEMP "goul_pkg_install"
+          New-Item -ItemType Directory -Path "$stage\std", "$stage\assets", "$stage\alib" -Force | Out-Null
+          Copy-Item bin\goul.exe "$stage\goul.exe" -Force
+          Copy-Item std\goul_std.gu "$stage\std\goul_std.gu" -Force
+          Copy-Item alib\* "$stage\alib\" -Recurse -Force
+          Copy-Item assets\goul_file.ico, assets\goul_installer.ico, assets\goul_res.dll "$stage\assets\" -Force
+          Copy-Item README.md, SPEC.md, ARCHITECTURE.md, LICENSE "$stage\" -Force
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          Push-Location $dest
+          $ver = (& .\goul.exe --version) -join "`n"
+          if ($ver -notmatch "G\.O\.U\.L\. v1\.2\.0") { throw "Unexpected version: $ver" }
+          Set-Content -Path "ci_smoke.gu" -Value "Alib import math`nfn main() -> i64 { return math_isqrt(1764); }" -Encoding Ascii
+          & .\goul.exe .\ci_smoke.gu
+          if ($LASTEXITCODE -ne 42) { throw "Clean install smoke failed: exit=$LASTEXITCODE" }
+          Pop-Location
+          Write-Host "[PASS] Distribution ZIP extracted and verified (math_isqrt(1764)=42)"

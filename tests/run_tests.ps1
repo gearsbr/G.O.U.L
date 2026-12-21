@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
 $pass = 0
-$total = 22
+$total = 25
 
 function Run-DirectTest($name, $src, $expected) {
     & .\bin\goul.exe $src
@@ -264,6 +264,76 @@ $pass += Run-NegativeTest "Negative: Undeclared variable" "fn main() -> i64 {`n 
 
 # Test 22 (Negative): Unresolved function symbol must be rejected
 $pass += Run-NegativeTest "Negative: Unresolved function symbol" "fn main() -> i64 {`n    return missing_fn();`n}" "Unresolved function symbol"
+
+# Test 23: Nested 8-param Win64 ABI calls + local frame preservation
+$t23 = @"
+fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+    let keep: i64 = a + h;
+    return keep + b + c + d + e + f + g;
+}
+fn nested8(x: i64) -> i64 {
+    let save1: i64 = x * 2;
+    let r1: i64 = sum8(1, 2, 3, 4, 5, 6, 7, save1);
+    let save2: i64 = r1 - 28;
+    let r2: i64 = sum8(save2, 1, 1, 1, 1, 1, 1, 1);
+    if save1 != 14 { return 1; }
+    if r2 != 21 { return 2; }
+    return r1;
+}
+fn main() -> i64 {
+    return nested8(7);
+}
+"@
+Set-Content -Path "tests\_t23_nested8.gu" -Value $t23 -Encoding Ascii
+$pass += Run-DirectTest "Nested 8-param Win64 ABI + frame preservation" "tests\_t23_nested8.gu" 42
+Remove-Item "tests\_t23_nested8.gu" -Force -ErrorAction SilentlyContinue
+
+# Test 24 (Negative): Missing imported module must be rejected cleanly
+$pass += Run-NegativeTest "Negative: Missing imported module" "import modulo_inexistente;`nfn main() -> i64 { return 0; }" "Imported module not found"
+
+# Test 25: Installer payload audit + isolated distribution smoke test
+$t25Ok = $true
+$instTmp = "tests\_inst_ci_tmp.exe"
+& .\bin\goul.exe installer\goul_install.gu $instTmp
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $instTmp)) { $t25Ok = $false }
+Remove-Item $instTmp -Force -ErrorAction SilentlyContinue
+
+$instSrc = [IO.File]::ReadAllText((Join-Path $root "installer\goul_install.gu"))
+if ($instSrc -notmatch 'let payload: \*u8 = "([A-Za-z0-9+/=]+)";') {
+    $t25Ok = $false
+} else {
+    $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[1]))
+    if ($decoded -notmatch 'GOUL_v1\.2\.0_win64\.zip' -or
+        $decoded -notmatch 'GOUL_v1\.2\.0_win64\.sha256' -or
+        $decoded -match 'Invoke-Expression' -or
+        $decoded -match '1\.0\.1') {
+        $t25Ok = $false
+    }
+}
+if ($instSrc -match 'Invoke-Expression') { $t25Ok = $false }
+
+$isoDir = Join-Path $env:TEMP "goul_iso_pkg_test"
+if (Test-Path $isoDir) { Remove-Item $isoDir -Recurse -Force }
+New-Item -ItemType Directory -Path "$isoDir\std", "$isoDir\alib" -Force | Out-Null
+Copy-Item "bin\goul.exe" "$isoDir\goul.exe" -Force
+Copy-Item "std\goul_std.gu" "$isoDir\std\goul_std.gu" -Force
+Copy-Item "alib\*" "$isoDir\alib\" -Recurse -Force
+$isoSrc = Join-Path $isoDir "smoke.gu"
+Set-Content -Path $isoSrc -Value "Alib import math`nfn main() -> i64 { return math_clamp(math_lerp(10, 50, 80), 0, 100); }" -Encoding Ascii
+Push-Location $isoDir
+$isoVer = (& .\goul.exe --version) -join "`n"
+& .\goul.exe .\smoke.gu
+$isoEc = $LASTEXITCODE
+Pop-Location
+Remove-Item $isoDir -Recurse -Force -ErrorAction SilentlyContinue
+if ($isoVer -notmatch "G\.O\.U\.L\. v1\.2\.0" -or $isoEc -ne 42) { $t25Ok = $false }
+
+if ($t25Ok) {
+    Write-Host "[PASS] Installer payload v1.2.0 (SHA-256, no IEX) + isolated package smoke -> exit 42"
+    $pass += 1
+} else {
+    Write-Host "[FAIL] Installer payload or isolated package test failed"
+}
 
 Pop-Location
 Write-Output ""
