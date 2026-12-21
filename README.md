@@ -1,7 +1,7 @@
 # G.O.U.L. — GEARS. Operational & Universal Language (`v1.2.0`)
 
 > **Ecossistema:** GEARS. Corporation | GEARS. A.T.O.M. *(Light Atom OS)* | G. Studio  
-> **Autor:** Gabriel Rossi Pereira — Todos os direitos reservados.
+> **Autor:** Gabriel Rossi Pereira — Licença **MIT** ([LICENSE](LICENSE))
 
 ## Visão Geral
 A **G.O.U.L.** é uma linguagem de programação compilada (AOT), estaticamente tipada, autossuficiente (*self-hosted*) e livre de Garbage Collector, projetada para gerar executáveis nativos minúsculos sem depender de Python, C, GCC, Clang ou MSVC.

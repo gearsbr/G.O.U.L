@@ -3,13 +3,14 @@
 ; Copyright (c) 2026 Gabriel Rossi Pereira / GEARS. Corporation. Todos os direitos reservados.
 
 ; =============================================================================
+; Listagem arquitetural resumida (implementação completa em assemble_stage0.ps1)
 ; G.O.U.L. Stage 0 Bootstrap Compiler — Fase 1A (x86-64 Puro, Windows PE64)
 ; Sem Python, sem C, sem CRT — chama diretamente kernel32.dll
 ;
 ; Evoluções da Fase 1A:
 ;   1. IAT expandida: CreateFileA, GetFileSizeEx, VirtualAlloc, ReadFile,
 ;      WriteFile, CloseHandle, ExitProcess.
-;   2. Leitura de arquivos .goul de qualquer tamanho (sem limite de 495B).
+;   2. Leitura de arquivos .gu de qualquer tamanho (sem limite de 495B).
 ;   3. Alocação dinâmica via VirtualAlloc:
 ;        - R12 = src_buf  (file_size + 1 bytes)
 ;        - R13 = out_buf  (256 KB para montagem dinâmica do PE64)
@@ -20,7 +21,7 @@
 _start:                                 ; RVA 0x1000
     sub rsp, 0x48                       ; Alinha RSP a 16 + shadow space + stack args
 
-    ; 1. hIn = CreateFileA("input.goul", GENERIC_READ, 1, 0, OPEN_EXISTING, 0x80, 0)
+    ; 1. hIn = CreateFileA("input.gu", GENERIC_READ, 1, 0, OPEN_EXISTING, 0x80, 0)
     lea rcx, [rip + str_input]          ; RVA 0x2140
     mov edx, 0x80000000
     mov r8d, 1

@@ -270,6 +270,7 @@ fn find_local(ctx: *u8, h: i64) -> i64 {
         }
         i = i - 1;
     }
+    report_error(ctx, "Undeclared variable");
     return 0;
 }
 
@@ -296,15 +297,20 @@ fn resolve_fixups(ctx: *u8) -> i64 {
     while i < xcnt {
         let poff: i64 = load_i64(xtbl + i * 16);
         let fh: i64 = load_i64(xtbl + i * 16 + 8);
+        let mut found: i64 = 0;
         let mut j: i64 = 0;
         while j < fcnt {
             if load_i64(ftbl + j * 16) == fh {
                 let target: i64 = load_i64(ftbl + j * 16 + 8);
                 patch_d(ctx, poff, target - (poff + 4));
+                found = 1;
                 j = fcnt;
             } else {
                 j = j + 1;
             }
+        }
+        if found == 0 {
+            report_error(ctx, "Unresolved function symbol");
         }
         i = i + 1;
     }
@@ -378,7 +384,7 @@ fn lex_next(ctx: *u8) -> i64 {
     let start_pos: i64 = pos;
     let c0: i64 = load_u8(src + pos);
 
-    // String literal "..." -> grava em rdata_buf (RVA 0x20000 + offset)
+    // String literal "..." -> grava em rdata_buf (RVA 0x80000 + offset)
     if c0 == 34 {
         pos = pos + 1;
         col = col + 1;
@@ -1190,7 +1196,7 @@ fn parse_program(ctx: *u8) -> i64 {
 }
 
 // -----------------------------------------------------------------------------
-// Construtor de .rdata (Import Table kernel32.dll em RVA 0x20000) + PE64
+// Construtor de .rdata (Import Table kernel32.dll em RVA 0x80000) + PE64
 // -----------------------------------------------------------------------------
 fn init_rdata_imports(ctx: *u8) -> i64 {
     let rbuf: *u8 = load_i64(ctx + 48);
@@ -1337,7 +1343,7 @@ fn write_flat_bin(ctx: *u8, out_path: *u8) -> i64 {
 }
 
 // -----------------------------------------------------------------------------
-// Entry Point: Parse CLI (GetCommandLineA), lÃª .goul, compila e grava .exe
+// Entry Point: Parse CLI (GetCommandLineA), le .gu, compila e grava .exe
 // -----------------------------------------------------------------------------
 // Solid Module & Alib Preprocessor:
 // Supports: "import <mod>", "import \"path.gu\"", "Alib import <pkg>", "alib import <pkg>"
@@ -1516,8 +1522,8 @@ fn expand_alib_imports(ctx: *u8, src: *u8, sz: i64) -> *u8 {
                 // Predictable module resolution order:
                 // 1. Relative to source file dir (<base_dir><pkg> and <base_dir><pkg>.gu)
                 // 2. Direct path (<pkg> and <pkg>.gu)
-                // 3. Standard library (std\<pkg>.gu)
-                // 4. Alib packages (.gu then .gl fallback)
+                // 3. Standard library (std\<pkg>.gu or C:\GOUL\std\<pkg>.gu)
+                // 4. Alib packages (alib\<pkg> or C:\GOUL\alib\<pkg>)
                 let mut h: i64 = 0 - 1;
                 if last_sep >= 0 {
                     h = try_open_path_ext(base_dir, pkg, "");
@@ -1528,14 +1534,9 @@ fn expand_alib_imports(ctx: *u8, src: *u8, sz: i64) -> *u8 {
                 if h == 0 - 1 { h = try_open_path_ext("std\", pkg, ".gu"); }
                 if h == 0 - 1 { h = try_open_alib_pkg(pkg, "alib\", 0); }
                 if h == 0 - 1 { h = try_open_alib_pkg(pkg, "alib\", 1); }
-                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 0); }
-                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 1); }
-                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 3); }
-                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "..\Alib\alib_pacotes\", 2); }
-                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "Alib\alib_pacotes\", 0); }
-                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "Alib\alib_pacotes\", 1); }
-                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "alib_pacotes\", 0); }
-                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "alib_pacotes\", 1); }
+                if h == 0 - 1 { h = try_open_path_ext("C:\GOUL\std\", pkg, ".gu"); }
+                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "C:\GOUL\alib\", 1); }
+                if h == 0 - 1 { h = try_open_alib_pkg(pkg, "C:\GOUL\alib\", 0); }
 
                 if h == 0 - 1 {
                     store_i64(ctx + 272, line_no);
@@ -1628,7 +1629,7 @@ fn run_repl(self_cmd: *u8) -> i64 {
     let tlen: i64 = call_win(fn_tmp, 260, tpath, 0, 0);
     copy_str(tpath, tlen, "goul_repl.gu");
 
-    let banner1: *u8 = "G.O.U.L. v1.0.0 (win64 x86-64) - GEARS. Corporation";
+    let banner1: *u8 = "G.O.U.L. v1.2.0 (win64 x86-64) - GEARS. Corporation";
     let banner2: *u8 = "Type an expression (e.g. 20 + 22), 'help', or 'exit' to quit.";
     let nl: *u8 = VirtualAlloc(0, 4, 0x3000, 4);
     store_u8(nl, 13); store_u8(nl + 1, 10);

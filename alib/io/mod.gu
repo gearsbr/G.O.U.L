@@ -12,11 +12,13 @@ fn io_print(s: *u8) -> i64 {
     if s == 0 { return 0; }
     let k32: i64 = LoadLibraryA("kernel32.dll");
     let fn_gsh: i64 = GetProcAddress(k32, "GetStdHandle");
+    let fn_vf: i64 = GetProcAddress(k32, "VirtualFree");
     let h_out: i64 = call_win(fn_gsh, 0 - 11, 0, 0, 0);
     let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
     let mut n: i64 = 0;
     while load_u8(s + n) != 0 { n = n + 1; }
     WriteFile(h_out, s, n, io, 0);
+    if fn_vf != 0 { call_win(fn_vf, io, 0, 0x8000, 0); }
     return n;
 }
 

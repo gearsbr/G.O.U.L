@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
 $pass = 0
-$total = 18
+$total = 22
 
 function Run-DirectTest($name, $src, $expected) {
     & .\bin\goul.exe $src
@@ -215,6 +215,55 @@ if ($cEc -eq 0 -and $rEc -eq 42) {
 } else {
     Write-Host "[FAIL] Quoted CLI paths failed (compile=$cEc, run=$rEc)"
 }
+
+# Test 19: Alib import test + goul_std + alib/mem coexistence (no mem_zero collision, real VirtualFree)
+$passAlib = 0
+& .\bin\goul.exe tests\test_alib_import.gu
+$alibEc = $LASTEXITCODE
+$t19 = @"
+import goul_std;
+Alib import mem
+
+fn main() -> i64 {
+    let p: *u8 = mem_alloc(256);
+    if p == 0 { return 1; }
+    mem_zero(p, 256);
+    std_mem_zero(p, 256);
+    mem_free(p);
+    let h: *u8 = heap_alloc(128);
+    if h == 0 { return 2; }
+    heap_free(h);
+    return 42;
+}
+"@
+Set-Content -Path "tests\_t19_coexist.gu" -Value $t19 -Encoding Ascii
+& .\bin\goul.exe tests\_t19_coexist.gu
+$coexEc = $LASTEXITCODE
+Remove-Item "tests\_t19_coexist.gu" -Force -ErrorAction SilentlyContinue
+if ($alibEc -eq 42 -and $coexEc -eq 42) {
+    Write-Host "[PASS] Alib import + goul_std/mem coexistence (no mem_zero clash) -> exit 42"
+    $pass += 1
+} else {
+    Write-Host "[FAIL] Alib/std coexistence failed (alib=$alibEc, coex=$coexEc)"
+}
+
+# Test 20: Remaining examples (cli_args.gu & bambu_a1_calc.gu)
+& .\bin\goul.exe examples\cli_args.gu
+$cliEc = $LASTEXITCODE
+& .\bin\goul.exe examples\bambu_a1_calc.gu
+$bambuEc = $LASTEXITCODE
+if ($cliEc -eq 0 -and $bambuEc -eq 0) {
+    Write-Host "[PASS] Examples (cli_args + bambu_a1_calc) -> exit code 0"
+    $pass += 1
+} else {
+    Write-Host "[FAIL] Examples (cli_args=$cliEc, bambu=$bambuEc)"
+}
+
+# Test 21 (Negative): Undeclared variable must be rejected
+$pass += Run-NegativeTest "Negative: Undeclared variable" "fn main() -> i64 {`n    return nope;`n}" "Undeclared variable"
+
+# Test 22 (Negative): Unresolved function symbol must be rejected
+$pass += Run-NegativeTest "Negative: Unresolved function symbol" "fn main() -> i64 {`n    return missing_fn();`n}" "Unresolved function symbol"
 
 Pop-Location
 Write-Output ""

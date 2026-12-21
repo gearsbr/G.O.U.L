@@ -1,5 +1,5 @@
 # BinÃ¡rios intermediÃ¡rios e artefatos de build
-bin/goulc_*.exe
+bin/goul_*.exe
 stage0/*.exe
 stage1/*.exe
 std/*.exe

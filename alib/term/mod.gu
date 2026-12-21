@@ -22,8 +22,13 @@ fn term_enable_vt100() -> i64 {
     let h_out: i64 = call_win(fn_gsh, -11, 0, 0, 0);
     let mode_ptr: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
     let ok: i64 = call_win(fn_gcm, h_out, mode_ptr, 0, 0);
-    if ok == 0 { return 0; }
+    let fn_vf: i64 = GetProcAddress(k32, "VirtualFree");
+    if ok == 0 {
+        if fn_vf != 0 { call_win(fn_vf, mode_ptr, 0, 0x8000, 0); }
+        return 0;
+    }
     let cur: i64 = load_i64(mode_ptr);
+    if fn_vf != 0 { call_win(fn_vf, mode_ptr, 0, 0x8000, 0); }
     let mut next_mode: i64 = cur;
     if ((cur / 4) % 2) == 0 {
         next_mode = cur + 4;
@@ -134,5 +139,9 @@ fn term_flush(h_out: i64, buf: *u8, len: i64) -> i64 {
     if h_out == 0 || len <= 0 { return 0; }
     let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
     WriteFile(h_out, buf, len, io, 0);
-    return load_i64(io);
+    let written: i64 = load_i64(io);
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let fn_vf: i64 = GetProcAddress(k32, "VirtualFree");
+    if fn_vf != 0 { call_win(fn_vf, io, 0, 0x8000, 0); }
+    return written;
 }

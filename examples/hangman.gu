@@ -1,62 +1,6 @@
 // Hangman Game — G.O.U.L. (100% native, no Python or external C compiler)
-// Uses deterministic Arena allocation (zero per-round reallocation) and Win64 console I/O.
-
-extern "win64" fn ReadFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
-extern "win64" fn WriteFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
-extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
-extern "win64" fn VirtualFree(addr: *u8, size: i64, flType: i64) -> i64;
-extern "win64" fn LoadLibraryA(name: *u8) -> i64;
-extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
-
-// -----------------------------------------------------------------------------
-// Native Arena Allocator (goul_std.goul pattern: O(1), bounds-checked, zero GC)
-//   Layout (24 bytes): [0] base: *u8, [8] used: i64, [16] cap: i64
-// -----------------------------------------------------------------------------
-fn arena_new(cap: i64) -> *u8 {
-    let a: *u8 = VirtualAlloc(0, 32, 0x3000, 4);
-    let mem: *u8 = VirtualAlloc(0, cap, 0x3000, 4);
-    store_i64(a, mem);
-    store_i64(a + 8, 0);
-    store_i64(a + 16, cap);
-    return a;
-}
-
-fn arena_alloc(a: *u8, size: i64) -> *u8 {
-    let aligned: i64 = ((size + 7) / 8) * 8;
-    let used: i64 = load_i64(a + 8);
-    let cap: i64 = load_i64(a + 16);
-    if used + aligned > cap { return 0; }
-    let base: i64 = load_i64(a);
-    store_i64(a + 8, used + aligned);
-    return base + used;
-}
-
-fn arena_free(a: *u8) -> i64 {
-    let base: *u8 = load_i64(a);
-    if base != 0 { VirtualFree(base, 0, 0x8000); }
-    VirtualFree(a, 0, 0x8000);
-    return 0;
-}
-
-// -----------------------------------------------------------------------------
-// Native Console I/O Helpers (zero runtime overhead)
-// -----------------------------------------------------------------------------
-fn str_len(s: *u8) -> i64 {
-    let mut n: i64 = 0;
-    while load_u8(s + n) != 0 { n = n + 1; }
-    return n;
-}
-
-fn print_bytes(stdout: i64, buf: *u8, len: i64, io: *i64) -> i64 {
-    WriteFile(stdout, buf, len, io, 0);
-    return 0;
-}
-
-fn print_str(stdout: i64, s: *u8, io: *i64) -> i64 {
-    let n: i64 = str_len(s);
-    WriteFile(stdout, s, n, io, 0);
-    return 0;
-}
+// Reuses std/goul_std.gu (Arena allocator, strings, RNG, Win64 console I/O).
+import goul_std;
 
 fn print_nl(stdout: i64, scratch: *u8, io: *i64) -> i64 {
     store_u8(scratch, 10);
@@ -64,63 +8,8 @@ fn print_nl(stdout: i64, scratch: *u8, io: *i64) -> i64 {
     return 0;
 }
 
-fn print_int(stdout: i64, val: i64, scratch: *u8, io: *i64) -> i64 {
-    let mut v: i64 = val;
-    let mut pos: i64 = 0;
-    if v < 0 {
-        store_u8(scratch, 45);
-        pos = 1;
-        v = 0 - v;
-    }
-    if v == 0 {
-        store_u8(scratch + pos, 48);
-        pos = pos + 1;
-    } else {
-        let mut div: i64 = 1;
-        while v / div >= 10 { div = div * 10; }
-        while div > 0 {
-            store_u8(scratch + pos, 48 + (v / div));
-            pos = pos + 1;
-            v = v % div;
-            div = div / 10;
-        }
-    }
-    WriteFile(stdout, scratch, pos, io, 0);
-    return 0;
-}
-
-// Reads an entire line up to LF (10) / EOF, draining excess bytes so multi-char input never leaks.
-fn read_line(stdin: i64, dst: *u8, cap: i64, io: *i64) -> i64 {
-    if stdin == 0 { return 0 - 1; }
-    let mut len: i64 = 0;
-    let mut done: i64 = 0;
-    let mut got_any: i64 = 0;
-    let mut tmp_ch: i64 = 0;
-    while done == 0 {
-        store_i64(io, 0);
-        let ok: i64 = ReadFile(stdin, dst + len, 1, io, 0);
-        let n: i64 = load_i64(io);
-        if ok == 0 { done = 1; }
-        if n == 0 { done = 1; }
-        if done == 0 {
-            got_any = 1;
-            tmp_ch = load_u8(dst + len);
-            if tmp_ch == 10 {
-                done = 1;
-            } else {
-                if tmp_ch != 13 {
-                    if len + 1 < cap { len = len + 1; }
-                }
-            }
-        }
-    }
-    store_u8(dst + len, 0);
-    if got_any == 0 { return 0 - 1; }
-    return len;
-}
-
 // -----------------------------------------------------------------------------
-// Core Hangman Game Logic (English identifiers & technical comments)
+// Core Hangman Game Logic
 // -----------------------------------------------------------------------------
 fn fit_letter(chosen_letter: i64, target_word: *u8, secret_word: *u8, length: i64) -> i64 {
     let mut i: i64 = 0;
@@ -161,24 +50,6 @@ fn is_word_complete(secret_word: *u8, length: i64) -> i64 {
     return 1;
 }
 
-fn to_lower_ascii(ch: i64) -> i64 {
-    if ch >= 65 {
-        if ch <= 90 { // 'A'..'Z' -> 'a'..'z'
-            return ch + 32;
-        }
-    }
-    return ch;
-}
-
-fn pick_index(seed: i64, total: i64) -> i64 {
-    // Lightweight deterministic LCG (signed-safe in 64-bit)
-    let next: i64 = seed * 1103515245 + 12345;
-    let mut shifted: i64 = next / 65536;
-    if shifted < 0 { shifted = 0 - shifted; }
-    let idx: i64 = shifted % total;
-    return idx;
-}
-
 fn main() -> i64 {
     let k32: i64 = LoadLibraryA("kernel32.dll");
     let fn_std: i64 = GetProcAddress(k32, "GetStdHandle");
@@ -194,7 +65,7 @@ fn main() -> i64 {
     words[3] = "musicas";
     words[4] = "guardachuva";
 
-    let idx: i64 = pick_index(5798, 5);
+    let idx: i64 = rng_range(5798, 5);
     let target_word: *u8 = words[idx];
     let length: i64 = str_len(target_word);
 

@@ -1,6 +1,6 @@
-# G.O.U.L. — GEARS. Operational & Universal Language (Especificação Congelada `v1.0`)
+# G.O.U.L. — GEARS. Operational & Universal Language (Especificação `v1.2.0`)
 
-> **Status:** Especificação Congelada `v1.0` (substitui [SPEC_v0.1.md](SPEC_v0.1.md))  
+> **Status:** Especificação Estável (`v1.2.0`)  
 > **Compilador de Referência:** `goul.exe` (`stage1/stage1.gu`, self-hosted)  
 > **Autor:** Gabriel Rossi Pereira — **GEARS.** *(Global Engineering & Advanced Robotic Systems)*  
 > **Ecossistema:** GEARS. Corporation | GEARS. A.T.O.M. *(Light Atom OS)* | G. Studio  
@@ -22,9 +22,11 @@
   - **Inteiros decimais:** `0`, `42`, `1024` (64 bits com sinal).
   - **Inteiros hexadecimais:** `0x...` (ex.: `0x3000`, `0x80000000`).
   - **Ponto flutuante (`f64`):** literais decimais com ponto (ex.: `3.14`), processados em IEEE-754 via instruções SSE2.
-  - **Strings:** `"..."` alocadas na seção `.rdata` terminadas em `0x00` (`*u8`). Strings não fechadas antes de `\n` ou EOF geram erro de compilação.
+  - **Strings:** `"..."` alocadas na seção `.rdata` terminadas em `0x00` (`*u8`), com suporte a escapes `\n`, `\r`, `\t` e `\0`. Strings não fechadas antes de `\n` ou EOF geram erro de compilação.
 - **Operadores:**
   - Aritméticos: `+`, `-`, `*`, `/`, `%`
+  - Unários: `-expr` (menos unário), `!expr` (negação lógica)
+  - Lógicos com *short-circuit*: `&&`, `||`
   - Comparação: `==`, `!=`, `<`, `>`, `<=`, `>=`
   - Atribuição: `=`
   - Retorno de função: `->`
@@ -90,10 +92,10 @@ import goul_std;
 import "helper.gu";
 Alib import math
 ```
-- Ordem previsível de resolução: diretório do arquivo fonte → caminho direto → `std\<mod>.gu` → `alib\<pkg>\<pkg>.gu` / `alib\<pkg>\mod.gu`.
-- Pacotes genéricos oficiais em `alib/`: `math`, `str`, `io`, `rand` e `time`.
+- Ordem previsível de resolução: diretório do arquivo fonte → caminho direto → `std\<mod>.gu` → `alib\<pkg>\<pkg>.gu` / `alib\<pkg>\mod.gu` → fallback global `C:\GOUL\std\` e `C:\GOUL\alib\`.
+- Pacotes genéricos oficiais em `alib/` (8 pacotes): `math`, `str`, `io`, `rand`, `time`, `term`, `log` e `mem`.
 - Módulos já importados são ignorados automaticamente, evitando colisões de símbolos.
-- Funções duplicadas geram erro explícito de compilação (`Duplicate function definition`).
+- Funções duplicadas geram erro explícito de compilação (`Duplicate function definition`), variáveis inexistentes geram `Undeclared variable` e chamadas não resolvidas geram `Unresolved function symbol`.
 
 ---
 
@@ -108,7 +110,7 @@ extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64
 
 ## 7. Convenções de Memória e Intrínsecas
 - **ABI (Windows x64):**
-  - Argumentos 1..4 em `RCX`, `RDX`, `R8`, `R9`; argumentos 5..7 na pilha (`[RSP+0x20..0x30]`).
+  - Argumentos 1..4 em `RCX`, `RDX`, `R8`, `R9`; argumentos 5..10 na pilha (`[RSP+0x20..0x48]`, lidos em `[RBP+0x30..0x58]`).
   - Shadow space de 32 bytes preservado; pilha alinhada a 16 bytes antes de `CALL`.
   - Valor de retorno em `RAX`.
 - **Intrínsecas de Memória:**
@@ -135,7 +137,7 @@ Exemplos:
 - **Execução Direta (Runner):** `goul.exe entrada.gu` (compila em diretório temporário, executa e limpa o executável ao sair).
 - **Compilação AOT:** `goul.exe entrada.gu saida.exe`
 - **Targets no emissor (`stage1.gu`):**
-  - `--target=win64` (**Estável**, padrão): PE32+ x86-64 (`.text` em `RVA 0x1000`, `.rdata` em `RVA 0x20000`).
+  - `--target=win64` (**Estável**, padrão): PE32+ x86-64 (`.text` em `RVA 0x1000`, `.rdata` em `RVA 0x80000`).
   - `--target=linux64` (**Experimental**, emissor implementado): ELF64 x86-64.
   - `--target=atom-os` (**Experimental**, emissor implementado): binário plano *freestanding* para GEARS. A.T.O.M.
 
@@ -156,5 +158,5 @@ Exemplos:
 
 ### Experimental / Planejado (Sujeito a mudanças)
 - Targets `--target=linux64` (ELF64) e `--target=atom-os` (Flat Binary).
-- Verificação estática de unidades físicas em tempo de compilação (`mm`, `sec`, `mm_s`, `deg_c`, `vec3<T>`) e ownership linear (`own` / `move`) descritos originalmente na visão da `SPEC_v0.1.md`.
+- Verificação estática de unidades físicas em tempo de compilação (`mm`, `sec`, `mm_s`, `deg_c`, `vec3<T>`) e ownership linear (`own` / `move`).
 - Verificação estrita de tipos em expressões mistas.

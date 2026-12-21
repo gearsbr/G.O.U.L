@@ -14,15 +14,22 @@ extern "win64" fn ReadFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> 
 extern "win64" fn WriteFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
 extern "win64" fn CloseHandle(h: i64) -> i64;
 extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
-extern "win64" fn VirtualFree(addr: *u8, size: i64, flType: i64) -> i64;
 extern "win64" fn GetCommandLineA() -> *u8;
 extern "win64" fn LoadLibraryA(name: *u8) -> i64;
 extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
 
+fn std_virtual_free(ptr: *u8) -> i64 {
+    if ptr == 0 { return 0; }
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let fn_vf: i64 = GetProcAddress(k32, "VirtualFree");
+    if fn_vf == 0 { return 0; }
+    return call_win(fn_vf, ptr, 0, 0x8000, 0);
+}
+
 // -----------------------------------------------------------------------------
 // 1. Memory Primitives (Bounds-Checked)
 // -----------------------------------------------------------------------------
-fn mem_zero(dst: *u8, len: i64) -> i64 {
+fn std_mem_zero(dst: *u8, len: i64) -> i64 {
     if dst == 0 { return 0; }
     if len <= 0 { return 0; }
     let mut i: i64 = 0;
@@ -89,7 +96,7 @@ fn arena_new(cap: i64) -> *u8 {
     if a == 0 { return 0; }
     let mem: *u8 = VirtualAlloc(0, cap, 0x3000, 4);
     if mem == 0 {
-        VirtualFree(a, 0, 0x8000);
+        std_virtual_free(a);
         return 0;
     }
     store_i64(a, mem);
@@ -125,7 +132,7 @@ fn arena_reset_zero(a: *u8) -> i64 {
     if a == 0 { return 0; }
     let base: *u8 = load_i64(a);
     let used: i64 = load_i64(a + 8);
-    mem_zero(base, used);
+    std_mem_zero(base, used);
     store_i64(a + 8, 0);
     return 0;
 }
@@ -133,8 +140,8 @@ fn arena_reset_zero(a: *u8) -> i64 {
 fn arena_free(a: *u8) -> i64 {
     if a == 0 { return 0; }
     let base: *u8 = load_i64(a);
-    if base != 0 { VirtualFree(base, 0, 0x8000); }
-    VirtualFree(a, 0, 0x8000);
+    if base != 0 { std_virtual_free(base); }
+    std_virtual_free(a);
     return 0;
 }
 
@@ -264,7 +271,7 @@ fn write_file(path: *u8, data: *u8, len: i64) -> i64 {
     let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
     WriteFile(h, data, len, io, 0);
     let written: i64 = load_i64(io);
-    VirtualFree(io, 0, 0x8000);
+    std_virtual_free(io);
     CloseHandle(h);
     return written;
 }
@@ -275,7 +282,7 @@ fn read_file(path: *u8, dst: *u8, max_len: i64) -> i64 {
     let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
     ReadFile(h, dst, max_len, io, 0);
     let nread: i64 = load_i64(io);
-    VirtualFree(io, 0, 0x8000);
+    std_virtual_free(io);
     CloseHandle(h);
     return nread;
 }
@@ -382,7 +389,7 @@ fn heap_alloc(size: i64) -> *u8 {
 
 fn heap_free(ptr: *u8) -> i64 {
     if ptr == 0 { return 0; }
-    return VirtualFree(ptr, 0, 0x8000);
+    return std_virtual_free(ptr);
 }
 
 fn file_exists(path: *u8) -> i64 {
@@ -400,6 +407,7 @@ fn file_size(path: *u8) -> i64 {
     let fsz: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
     GetFileSizeEx(h, fsz);
     let sz: i64 = load_i64(fsz);
+    std_virtual_free(fsz);
     CloseHandle(h);
     return sz;
 }

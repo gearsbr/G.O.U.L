@@ -1,4 +1,4 @@
-// G.O.U.L. v1.0.1 Smart Interactive Installer (written 100% in G.O.U.L.)
+// G.O.U.L. v1.2.0 Smart Interactive Installer (written 100% in G.O.U.L.)
 // Writes embedded Base64 setup payload to %TEMP% and executes via PowerShell (zero cmd.exe length limit!).
 
 extern "win64" fn LoadLibraryA(name: *u8) -> i64;
@@ -43,7 +43,7 @@ fn main() -> i64 {
     let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
 
     print_ln(h_out, "====================================================", io);
-    print_ln(h_out, "  G.O.U.L. v1.0.1 - Instalador Oficial (GEARS.)", io);
+    print_ln(h_out, "  G.O.U.L. v1.2.0 - Instalador Oficial (GEARS.)", io);
     print_ln(h_out, "====================================================", io);
     print_ln(h_out, "", io);
 

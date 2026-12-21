@@ -5,6 +5,8 @@ extern "win64" fn CreateFileA(name: *u8, access: i64, share: i64, sec: i64, disp
 extern "win64" fn WriteFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
 extern "win64" fn CloseHandle(h: i64) -> i64;
 extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
+extern "win64" fn LoadLibraryA(name: *u8) -> i64;
+extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
 
 fn log_open(path: *u8) -> i64 {
     if path == 0 { return -1; }
@@ -18,7 +20,11 @@ fn log_write(h: i64, s: *u8) -> i64 {
     if n <= 0 { return 0; }
     let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
     WriteFile(h, s, n, io, 0);
-    return load_i64(io);
+    let written: i64 = load_i64(io);
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let fn_vf: i64 = GetProcAddress(k32, "VirtualFree");
+    if fn_vf != 0 { call_win(fn_vf, io, 0, 0x8000, 0); }
+    return written;
 }
 
 fn log_writeln(h: i64, s: *u8) -> i64 {
