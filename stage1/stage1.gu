@@ -899,22 +899,34 @@ fn parse_expr(ctx: *u8) -> i64 {
         if load_i64(ctx + 16) == 4 {
             let op: i64 = load_i64(ctx + 24);
             if op == 0x2626 {
-                emit_b(ctx, 0x50); lex_next(ctx); parse_cmp(ctx);
-                emit_b(ctx, 0x59);
-                emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC9);
-                emit_b(ctx, 0x0F); emit_b(ctx, 0x95); emit_b(ctx, 0xC1);
-                emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0);
-                emit_b(ctx, 0x0F); emit_b(ctx, 0x95); emit_b(ctx, 0xC0);
-                emit_b(ctx, 0x20); emit_b(ctx, 0xC8);
-                emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+                // Short-circuit &&: if LHS == 0, jump to end (rax stays 0)
+                emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0); // test rax, rax
+                emit_b(ctx, 0x0F); emit_b(ctx, 0x84);
+                let jz_p: i64 = load_i64(ctx + 40);
+                emit_d(ctx, 0);
+                lex_next(ctx); parse_cmp(ctx);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0); // test rax, rax
+                emit_b(ctx, 0x0F); emit_b(ctx, 0x95); emit_b(ctx, 0xC0); // setne al
+                emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0); // movzx rax, al
+                patch_d(ctx, jz_p, load_i64(ctx + 40) - (jz_p + 4));
             } else {
                 if op == 0x7C7C {
-                    emit_b(ctx, 0x50); lex_next(ctx); parse_cmp(ctx);
-                    emit_b(ctx, 0x59);
-                    emit_b(ctx, 0x48); emit_b(ctx, 0x09); emit_b(ctx, 0xC8);
-                    emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0);
-                    emit_b(ctx, 0x0F); emit_b(ctx, 0x95); emit_b(ctx, 0xC0);
-                    emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+                    // Short-circuit ||: if LHS != 0, jump to set1 (rax = 1)
+                    emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0); // test rax, rax
+                    emit_b(ctx, 0x0F); emit_b(ctx, 0x85);
+                    let jnz_p: i64 = load_i64(ctx + 40);
+                    emit_d(ctx, 0);
+                    lex_next(ctx); parse_cmp(ctx);
+                    emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0); // test rax, rax
+                    emit_b(ctx, 0x0F); emit_b(ctx, 0x95); emit_b(ctx, 0xC0); // setne al
+                    emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0); // movzx rax, al
+                    emit_b(ctx, 0xE9);
+                    let jmp_p: i64 = load_i64(ctx + 40);
+                    emit_d(ctx, 0);
+                    let set1: i64 = load_i64(ctx + 40);
+                    patch_d(ctx, jnz_p, set1 - (jnz_p + 4));
+                    emit_b(ctx, 0x48); emit_b(ctx, 0xC7); emit_b(ctx, 0xC0); emit_d(ctx, 1); // mov rax, 1
+                    patch_d(ctx, jmp_p, load_i64(ctx + 40) - (jmp_p + 4));
                 } else { looping = 0; }
             }
         } else { looping = 0; }
@@ -1094,6 +1106,10 @@ fn parse_fn(ctx: *u8) -> i64 {
         if pidx == 1 { emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x95); emit_d(ctx, disp); }
         if pidx == 2 { emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x85); emit_d(ctx, disp); }
         if pidx == 3 { emit_b(ctx, 0x4C); emit_b(ctx, 0x89); emit_b(ctx, 0x8D); emit_d(ctx, disp); }
+        if pidx >= 4 {
+            emit_b(ctx, 0x48); emit_b(ctx, 0x8B); emit_b(ctx, 0x45); emit_b(ctx, 0x30 + (pidx - 4) * 8);
+            emit_b(ctx, 0x48); emit_b(ctx, 0x89); emit_b(ctx, 0x85); emit_d(ctx, disp);
+        }
         pidx = pidx + 1;
         lex_next(ctx);
         if load_i64(ctx + 24) == 58 { lex_next(ctx); skip_type(ctx); }
@@ -1817,8 +1833,22 @@ fn main() -> i64 {
                     if load_u8(cmd + p + 2) == 103 { store_i64(ctx + 256, 3); } // --gui
                 } else {
                     run_direct = 0;
-                    out_path = cmd + p;
-                    while load_u8(cmd + p) > 32 { p = p + 1; }
+                    if load_u8(cmd + p) == 34 {
+                        p = p + 1;
+                        out_path = cmd + p;
+                        let mut q3: i64 = 1;
+                        while q3 == 1 {
+                            let c3: i64 = load_u8(cmd + p);
+                            if c3 == 0 { q3 = 0; }
+                            else {
+                                if c3 == 34 { store_u8(cmd + p, 0); p = p + 1; q3 = 0; }
+                                else { p = p + 1; }
+                            }
+                        }
+                    } else {
+                        out_path = cmd + p;
+                        while load_u8(cmd + p) > 32 { p = p + 1; }
+                    }
                     if load_u8(cmd + p) == 32 {
                         store_u8(cmd + p, 0);
                         p = p + 1;

@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
 $pass = 0
-$total = 15
+$total = 18
 
 function Run-DirectTest($name, $src, $expected) {
     & .\bin\goul.exe $src
@@ -164,6 +164,57 @@ fn main() -> i64 {
 Set-Content -Path "tests\_t15_alib.gu" -Value $t15 -Encoding Ascii
 $pass += Run-DirectTest "Alib term + log + mem integration" "tests\_t15_alib.gu" 42
 Remove-Item "tests\_t15_alib.gu", "tests\_t15_tmp.log" -Force -ErrorAction SilentlyContinue
+
+# Test 16: Short-circuit &&/|| (null-ptr guard) + unary precedence
+$t16 = @"
+fn main() -> i64 {
+    let p: *u8 = 0;
+    if p != 0 && load_u8(p) == 65 { return 1; }
+    if !(1 || load_u8(p) == 65) { return 2; }
+    let x: i64 = 5;
+    if --x != 5 { return 3; }
+    if -(3 + 4) != -7 { return 4; }
+    if !(x == 6) && (p == 0 || load_u8(p) == 99) { return 42; }
+    return 5;
+}
+"@
+Set-Content -Path "tests\_t16_sc.gu" -Value $t16 -Encoding Ascii
+$pass += Run-DirectTest "Short-circuit &&/|| (null-ptr guard) + unary precedence" "tests\_t16_sc.gu" 42
+Remove-Item "tests\_t16_sc.gu" -Force -ErrorAction SilentlyContinue
+
+# Test 17: 8-parameter Win64 ABI function call (stack args 5..8)
+$t17 = @"
+fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+    return a + b + c + d + e + f + g + h;
+}
+fn main() -> i64 {
+    return sum8(1, 2, 3, 4, 5, 6, 7, 14);
+}
+"@
+Set-Content -Path "tests\_t17_abi8.gu" -Value $t17 -Encoding Ascii
+$pass += Run-DirectTest "8-param Win64 ABI (register + stack args)" "tests\_t17_abi8.gu" 42
+Remove-Item "tests\_t17_abi8.gu" -Force -ErrorAction SilentlyContinue
+
+# Test 18: Quoted CLI paths with spaces (in_path & out_path)
+$spDir = "tests\_sp dir"
+New-Item -ItemType Directory -Path $spDir -Force | Out-Null
+$spGu = "$spDir\app.gu"
+$spExe = "$spDir\app.exe"
+Set-Content -Path $spGu -Value "fn main() -> i64 { return 42; }" -Encoding Ascii
+& .\bin\goul.exe $spGu $spExe
+$cEc = $LASTEXITCODE
+$rEc = -1
+if ($cEc -eq 0 -and (Test-Path $spExe)) {
+    & .\$spExe
+    $rEc = $LASTEXITCODE
+}
+Remove-Item $spDir -Recurse -Force -ErrorAction SilentlyContinue
+if ($cEc -eq 0 -and $rEc -eq 42) {
+    Write-Host "[PASS] Quoted CLI paths with spaces -> exit code 42"
+    $pass += 1
+} else {
+    Write-Host "[FAIL] Quoted CLI paths failed (compile=$cEc, run=$rEc)"
+}
 
 Pop-Location
 Write-Output ""
