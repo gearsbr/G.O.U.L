@@ -1,8 +1,8 @@
-// Alib Generic Package: math (v1.0)
-// General-purpose integer math utilities for G.O.U.L.
+// Alib Generic Package: math (v1.2)
+// General-purpose integer & fixed-point trig math utilities for G.O.U.L.
 
 fn math_abs(x: i64) -> i64 {
-    if x < 0 { return 0 - x; }
+    if x < 0 { return -x; }
     return x;
 }
 
@@ -45,4 +45,68 @@ fn math_gcd(a: i64, b: i64) -> i64 {
         y = t;
     }
     return x;
+}
+
+// Integer square root via Newton-Raphson
+fn math_isqrt(n: i64) -> i64 {
+    if n <= 0 { return 0; }
+    if n == 1 { return 1; }
+    let mut x: i64 = n;
+    let mut y: i64 = (x + 1) / 2;
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    return x;
+}
+
+// Bhaskara I fixed-point sine approximation: returns [-1000, 1000]
+fn math_sin_deg(deg_in: i64) -> i64 {
+    let mut d: i64 = deg_in % 360;
+    if d < 0 { d = d + 360; }
+    let mut sign: i64 = 1;
+    if d >= 180 {
+        d = d - 180;
+        sign = -1;
+    }
+    if d == 0 { return 0; }
+    if d == 90 { return sign * 1000; }
+    let p: i64 = d * (180 - d);
+    let num: i64 = 4000 * p;
+    let den: i64 = 40500 - p;
+    return sign * (num / den);
+}
+
+// Fixed-point cosine: returns [-1000, 1000]
+fn math_cos_deg(deg_in: i64) -> i64 {
+    return math_sin_deg(deg_in + 90);
+}
+
+// Integer atan2 approximation returning degrees in [0, 359]
+fn math_atan2_deg(y: i64, x: i64) -> i64 {
+    if x == 0 && y == 0 { return 0; }
+    let ax: i64 = math_abs(x);
+    let ay: i64 = math_abs(y);
+    let mut ang: i64 = 0;
+    if ax >= ay {
+        // 0..45 deg: 45 * r - r * (r - 1) * (14 + 4*r) / ...
+        // Linear + quadratic fit accurate within ~1 deg on [0, 1]
+        let r: i64 = (ay * 1000) / ax;
+        ang = (r * (5730 - (123 * r) / 100)) / 100000;
+    } else {
+        let r: i64 = (ax * 1000) / ay;
+        ang = 90 - (r * (5730 - (123 * r) / 100)) / 100000;
+    }
+    if x < 0 && y >= 0 { return 180 - ang; }
+    if x < 0 && y < 0  { return 180 + ang; }
+    if x >= 0 && y < 0 { return (360 - ang) % 360; }
+    return ang;
+}
+
+// Deterministic positive 2D hash for procedural patterns & sparkles
+fn math_hash2(x: i64, y: i64) -> i64 {
+    let mut h: i64 = x * 374761393 + y * 668265263;
+    h = (h * 1274126177) % 2147483647;
+    if h < 0 { h = -h; }
+    return h;
 }

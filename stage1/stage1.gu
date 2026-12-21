@@ -520,6 +520,12 @@ fn lex_next(ctx: *u8) -> i64 {
     if c0 == 45 {
         if c1 == 62 { sym = 0x2D3E; pos = pos + 1; }
     }
+    if c0 == 38 {
+        if c1 == 38 { sym = 0x2626; pos = pos + 1; }
+    }
+    if c0 == 124 {
+        if c1 == 124 { sym = 0x7C7C; pos = pos + 1; }
+    }
     store_i64(ctx + 8, pos);
     store_i64(ctx + 224, line);
     store_i64(ctx + 232, col + (pos - start_pos));
@@ -547,6 +553,24 @@ fn skip_type(ctx: *u8) -> i64 {
 fn parse_primary(ctx: *u8) -> i64 {
     let tk: i64 = load_i64(ctx + 16);
     let tv: i64 = load_i64(ctx + 24);
+
+    // Unary minus (-expr) and logical NOT (!expr)
+    if tk == 4 {
+        if tv == 45 {
+            lex_next(ctx);
+            parse_primary(ctx);
+            emit_b(ctx, 0x48); emit_b(ctx, 0xF7); emit_b(ctx, 0xD8);
+            return 0;
+        }
+        if tv == 33 {
+            lex_next(ctx);
+            parse_primary(ctx);
+            emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0);
+            emit_b(ctx, 0x0F); emit_b(ctx, 0x94); emit_b(ctx, 0xC0);
+            emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+            return 0;
+        }
+    }
 
     // INT -> mov rax, imm64
     if tk == 2 {
@@ -846,7 +870,7 @@ fn emit_cmp_op(ctx: *u8, cc: i64) -> i64 {
     return 0;
 }
 
-fn parse_expr(ctx: *u8) -> i64 {
+fn parse_cmp(ctx: *u8) -> i64 {
     parse_add(ctx);
     let mut looping: i64 = 1;
     while looping == 1 {
@@ -863,6 +887,36 @@ fn parse_expr(ctx: *u8) -> i64 {
                 emit_b(ctx, 0x50); lex_next(ctx); parse_add(ctx);
                 emit_cmp_op(ctx, cc);
             } else { looping = 0; }
+        } else { looping = 0; }
+    }
+    return 0;
+}
+
+fn parse_expr(ctx: *u8) -> i64 {
+    parse_cmp(ctx);
+    let mut looping: i64 = 1;
+    while looping == 1 {
+        if load_i64(ctx + 16) == 4 {
+            let op: i64 = load_i64(ctx + 24);
+            if op == 0x2626 {
+                emit_b(ctx, 0x50); lex_next(ctx); parse_cmp(ctx);
+                emit_b(ctx, 0x59);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC9);
+                emit_b(ctx, 0x0F); emit_b(ctx, 0x95); emit_b(ctx, 0xC1);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0);
+                emit_b(ctx, 0x0F); emit_b(ctx, 0x95); emit_b(ctx, 0xC0);
+                emit_b(ctx, 0x20); emit_b(ctx, 0xC8);
+                emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+            } else {
+                if op == 0x7C7C {
+                    emit_b(ctx, 0x50); lex_next(ctx); parse_cmp(ctx);
+                    emit_b(ctx, 0x59);
+                    emit_b(ctx, 0x48); emit_b(ctx, 0x09); emit_b(ctx, 0xC8);
+                    emit_b(ctx, 0x48); emit_b(ctx, 0x85); emit_b(ctx, 0xC0);
+                    emit_b(ctx, 0x0F); emit_b(ctx, 0x95); emit_b(ctx, 0xC0);
+                    emit_b(ctx, 0x48); emit_b(ctx, 0x0F); emit_b(ctx, 0xB6); emit_b(ctx, 0xC0);
+                } else { looping = 0; }
+            }
         } else { looping = 0; }
     }
     return 0;
@@ -1739,9 +1793,9 @@ fn main() -> i64 {
             let fn_gsh_i: i64 = GetProcAddress(k32_i, "GetStdHandle");
             let h_out_i: i64 = call_win(fn_gsh_i, 0 - 11, 0, 0, 0);
             let io_i: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
-            let msg_i: *u8 = "G.O.U.L. v1.1.0 (win64 x86-64) - Self-Hosted AOT Compiler (MIT)\r\n";
+            let msg_i: *u8 = "G.O.U.L. v1.2.0 (win64 x86-64) - Self-Hosted AOT Compiler (MIT)\r\n";
             if is_cli_info == 2 {
-                let hmsg_i: *u8 = "G.O.U.L. v1.1.0 (win64 x86-64) - Self-Hosted AOT Compiler\r\n\r\nUsage:\r\n  goul                       Open interactive REPL\r\n  goul <file.gu>             Compile and run directly\r\n  goul <file.gu> <out.exe>   Compile to native standalone PE64 executable\r\n  goul --version | --help    Show version or help\r\n";
+                let hmsg_i: *u8 = "G.O.U.L. v1.2.0 (win64 x86-64) - Self-Hosted AOT Compiler\r\n\r\nUsage:\r\n  goul                       Open interactive REPL\r\n  goul <file.gu>             Compile and run directly\r\n  goul <file.gu> <out.exe>   Compile to native standalone PE64 executable\r\n  goul --version | --help    Show version or help\r\n";
                 let mut hlen_i: i64 = 0;
                 while load_u8(hmsg_i + hlen_i) != 0 { hlen_i = hlen_i + 1; }
                 WriteFile(h_out_i, hmsg_i, hlen_i, io_i, 0);

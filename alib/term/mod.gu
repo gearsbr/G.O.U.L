@@ -1,0 +1,138 @@
+// Alib Generic Package: term (v1.2)
+// VT100 terminal setup and zero-alloc ANSI output buffer helpers for G.O.U.L.
+
+extern "win64" fn LoadLibraryA(name: *u8) -> i64;
+extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
+extern "win64" fn WriteFile(h: i64, buf: *u8, len: i64, out_n: *i64, ov: i64) -> i64;
+extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
+
+fn term_stdout() -> i64 {
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let fn_gsh: i64 = GetProcAddress(k32, "GetStdHandle");
+    if fn_gsh == 0 { return 0; }
+    return call_win(fn_gsh, -11, 0, 0, 0);
+}
+
+fn term_enable_vt100() -> i64 {
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let fn_gsh: i64 = GetProcAddress(k32, "GetStdHandle");
+    let fn_gcm: i64 = GetProcAddress(k32, "GetConsoleMode");
+    let fn_scm: i64 = GetProcAddress(k32, "SetConsoleMode");
+    if fn_gsh == 0 || fn_gcm == 0 || fn_scm == 0 { return 0; }
+    let h_out: i64 = call_win(fn_gsh, -11, 0, 0, 0);
+    let mode_ptr: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    let ok: i64 = call_win(fn_gcm, h_out, mode_ptr, 0, 0);
+    if ok == 0 { return 0; }
+    let cur: i64 = load_i64(mode_ptr);
+    let mut next_mode: i64 = cur;
+    if ((cur / 4) % 2) == 0 {
+        next_mode = cur + 4;
+    }
+    call_win(fn_scm, h_out, next_mode, 0, 0);
+    return 1;
+}
+
+fn term_buf_push(buf: *u8, pos: i64, ch: i64) -> i64 {
+    store_u8(buf + pos, ch);
+    return pos + 1;
+}
+
+fn term_buf_str(buf: *u8, pos: i64, s: *u8) -> i64 {
+    if s == 0 { return pos; }
+    let mut p: i64 = pos;
+    let mut i: i64 = 0;
+    while load_u8(s + i) != 0 {
+        store_u8(buf + p, load_u8(s + i));
+        p = p + 1;
+        i = i + 1;
+    }
+    return p;
+}
+
+fn term_buf_int(buf: *u8, pos: i64, val: i64) -> i64 {
+    let mut p: i64 = pos;
+    let mut n: i64 = val;
+    if n < 0 {
+        store_u8(buf + p, 45);
+        p = p + 1;
+        n = -n;
+    }
+    if n == 0 {
+        store_u8(buf + p, 48);
+        return p + 1;
+    }
+    let tmp: *u8 = buf + p + 32;
+    let mut d: i64 = 0;
+    while n > 0 {
+        store_u8(tmp + d, 48 + (n % 10));
+        n = n / 10;
+        d = d + 1;
+    }
+    while d > 0 {
+        d = d - 1;
+        store_u8(buf + p, load_u8(tmp + d));
+        p = p + 1;
+    }
+    return p;
+}
+
+fn term_buf_fg256(buf: *u8, pos: i64, code: i64) -> i64 {
+    let mut p: i64 = pos;
+    store_u8(buf + p, 27); p = p + 1;
+    p = term_buf_str(buf, p, "[38;5;");
+    p = term_buf_int(buf, p, code);
+    store_u8(buf + p, 109); p = p + 1;
+    return p;
+}
+
+fn term_buf_rgb(buf: *u8, pos: i64, r: i64, g: i64, b: i64) -> i64 {
+    let mut p: i64 = pos;
+    store_u8(buf + p, 27); p = p + 1;
+    p = term_buf_str(buf, p, "[38;2;");
+    p = term_buf_int(buf, p, r);
+    store_u8(buf + p, 59); p = p + 1;
+    p = term_buf_int(buf, p, g);
+    store_u8(buf + p, 59); p = p + 1;
+    p = term_buf_int(buf, p, b);
+    store_u8(buf + p, 109); p = p + 1;
+    return p;
+}
+
+fn term_buf_reset(buf: *u8, pos: i64) -> i64 {
+    let mut p: i64 = pos;
+    store_u8(buf + p, 27); p = p + 1;
+    return term_buf_str(buf, p, "[0m");
+}
+
+fn term_buf_home(buf: *u8, pos: i64) -> i64 {
+    let mut p: i64 = pos;
+    store_u8(buf + p, 27); p = p + 1;
+    return term_buf_str(buf, p, "[H");
+}
+
+fn term_buf_clear(buf: *u8, pos: i64) -> i64 {
+    let mut p: i64 = pos;
+    store_u8(buf + p, 27); p = p + 1;
+    p = term_buf_str(buf, p, "[2J");
+    store_u8(buf + p, 27); p = p + 1;
+    return term_buf_str(buf, p, "[H");
+}
+
+fn term_buf_hide_cursor(buf: *u8, pos: i64) -> i64 {
+    let mut p: i64 = pos;
+    store_u8(buf + p, 27); p = p + 1;
+    return term_buf_str(buf, p, "[?25l");
+}
+
+fn term_buf_show_cursor(buf: *u8, pos: i64) -> i64 {
+    let mut p: i64 = pos;
+    store_u8(buf + p, 27); p = p + 1;
+    return term_buf_str(buf, p, "[?25h");
+}
+
+fn term_flush(h_out: i64, buf: *u8, len: i64) -> i64 {
+    if h_out == 0 || len <= 0 { return 0; }
+    let io: *i64 = VirtualAlloc(0, 16, 0x3000, 4);
+    WriteFile(h_out, buf, len, io, 0);
+    return load_i64(io);
+}

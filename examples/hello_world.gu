@@ -1,7 +1,7 @@
-// G.O.U.L. v1.1.0 — Hello World using Alib io + string escapes (\r\n)
+// G.O.U.L. v1.2.0 — Hello World using Alib io + string escapes (\r\n)
 Alib import io
 
 fn main() -> i64 {
-    io_print("Hello from G.O.U.L. v1.1.0!\r\n");
+    io_print("Hello from G.O.U.L. v1.2.0!\r\n");
     return 0;
 }

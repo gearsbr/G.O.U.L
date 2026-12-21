@@ -1,0 +1,47 @@
+// Alib Generic Package: mem (v1.2)
+// Raw Win64 virtual memory & 32-bit pack/unpack helpers for G.O.U.L.
+
+extern "win64" fn VirtualAlloc(addr: i64, size: i64, flType: i64, flProtect: i64) -> *u8;
+extern "win64" fn LoadLibraryA(name: *u8) -> i64;
+extern "win64" fn GetProcAddress(mod: i64, name: *u8) -> i64;
+
+fn mem_alloc(size: i64) -> *u8 {
+    if size <= 0 { return 0; }
+    return VirtualAlloc(0, size, 0x3000, 4);
+}
+
+fn mem_free(ptr: *u8) -> i64 {
+    if ptr == 0 { return 0; }
+    let k32: i64 = LoadLibraryA("kernel32.dll");
+    let fn_vf: i64 = GetProcAddress(k32, "VirtualFree");
+    if fn_vf == 0 { return 0; }
+    return call_win(fn_vf, ptr, 0, 0x8000, 0);
+}
+
+fn mem_zero(ptr: *u8, size: i64) -> i64 {
+    if ptr == 0 || size <= 0 { return 0; }
+    let mut i: i64 = 0;
+    while i < size {
+        store_u8(ptr + i, 0);
+        i = i + 1;
+    }
+    return size;
+}
+
+fn mem_store_u32(ptr: *u8, val: i64) -> i64 {
+    if ptr == 0 { return 0; }
+    store_u8(ptr, val % 256);
+    store_u8(ptr + 1, (val / 256) % 256);
+    store_u8(ptr + 2, (val / 65536) % 256);
+    store_u8(ptr + 3, (val / 16777216) % 256);
+    return 4;
+}
+
+fn mem_load_u32(ptr: *u8) -> i64 {
+    if ptr == 0 { return 0; }
+    let b0: i64 = load_u8(ptr);
+    let b1: i64 = load_u8(ptr + 1);
+    let b2: i64 = load_u8(ptr + 2);
+    let b3: i64 = load_u8(ptr + 3);
+    return b0 + b1 * 256 + b2 * 65536 + b3 * 16777216;
+}

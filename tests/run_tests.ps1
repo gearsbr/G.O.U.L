@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 
 $pass = 0
-$total = 13
+$total = 15
 
 function Run-DirectTest($name, $src, $expected) {
     & .\bin\goul.exe $src
@@ -89,7 +89,7 @@ $pass += Run-NegativeTest "Negative: Duplicate function symbol" "fn f() -> i64 {
 # Test 12: CLI --version and --help flags
 $verOut = (& .\bin\goul.exe --version) -join "`n"
 $hlpOut = (& .\bin\goul.exe --help) -join "`n"
-if ($LASTEXITCODE -eq 0 -and $verOut -match "G\.O\.U\.L\. v1\.1\.0" -and $hlpOut -match "Usage:") {
+if ($LASTEXITCODE -eq 0 -and $verOut -match "G\.O\.U\.L\. v1\.2\.0" -and $hlpOut -match "Usage:") {
     Write-Host "[PASS] CLI Flags (--version & --help) -> exit code 0"
     $pass += 1
 } else {
@@ -101,14 +101,71 @@ $hwOut = (& .\bin\goul.exe examples\hello_world.gu) -join "`n"
 $hwEc = $LASTEXITCODE
 & .\bin\goul.exe examples\fibonacci.gu
 $fibEc = $LASTEXITCODE
-if ($hwEc -eq 0 -and $hwOut -match "Hello from G\.O\.U\.L\. v1\.1\.0!" -and $fibEc -eq 55) {
+if ($hwEc -eq 0 -and $hwOut -match "Hello from G\.O\.U\.L\. v1\.2\.0!" -and $fibEc -eq 55) {
     Write-Host "[PASS] Examples (hello_world \\r\\n escapes + fib(10)=55) -> ok"
     $pass += 1
 } else {
     Write-Host "[FAIL] Examples test failed (hw=$hwEc, fib=$fibEc)"
 }
 
+# Test 14: v1.2.0 operators (unary -, !, &&, ||) + Alib math (trig/isqrt/atan2/hash2)
+$t14 = @"
+Alib import math
+
+fn main() -> i64 {
+    let a: i64 = -10;
+    let b: i64 = -a;
+    if !(b == 10) { return 1; }
+    if b != 10 || a != -10 { return 2; }
+    if math_sin_deg(90) != 1000 || math_cos_deg(0) != 1000 { return 3; }
+    if math_sin_deg(-90) != -1000 || math_cos_deg(180) != -1000 { return 4; }
+    if math_isqrt(144) != 12 { return 5; }
+    let ang: i64 = math_atan2_deg(100, 100);
+    if ang < 42 || ang > 48 { return 6; }
+    let h: i64 = math_hash2(7, 13);
+    if h <= 0 { return 7; }
+    if b == 10 && a < 0 && !0 { return 42; }
+    return 8;
+}
+"@
+Set-Content -Path "tests\_t14_v12.gu" -Value $t14 -Encoding Ascii
+$pass += Run-DirectTest "v1.2.0 Ops (unary -/!, &&/||) + Alib math (trig/isqrt/atan2/hash2)" "tests\_t14_v12.gu" 42
+Remove-Item "tests\_t14_v12.gu" -Force -ErrorAction SilentlyContinue
+
+# Test 15: Alib term + log + mem integration
+$t15 = @"
+Alib import mem
+Alib import term
+Alib import log
+Alib import io
+
+fn main() -> i64 {
+    let buf: *u8 = mem_alloc(1024);
+    if buf == 0 { return 1; }
+    mem_zero(buf, 1024);
+    mem_store_u32(buf + 512, 0x12345678);
+    if mem_load_u32(buf + 512) != 0x12345678 { return 2; }
+    let mut p: i64 = 0;
+    p = term_buf_fg256(buf, p, 205);
+    p = term_buf_str(buf, p, "OK");
+    p = term_buf_reset(buf, p);
+    store_u8(buf + p, 0);
+    if load_u8(buf) != 27 || load_u8(buf + 1) != 91 { return 3; }
+    let h: i64 = log_open("tests\_t15_tmp.log");
+    if h == -1 || h == 0 { return 4; }
+    let w: i64 = log_writeln(h, buf);
+    log_close(h);
+    if w <= 6 { return 5; }
+    if !io_file_exists("tests\_t15_tmp.log") { return 6; }
+    mem_free(buf);
+    return 42;
+}
+"@
+Set-Content -Path "tests\_t15_alib.gu" -Value $t15 -Encoding Ascii
+$pass += Run-DirectTest "Alib term + log + mem integration" "tests\_t15_alib.gu" 42
+Remove-Item "tests\_t15_alib.gu", "tests\_t15_tmp.log" -Force -ErrorAction SilentlyContinue
+
 Pop-Location
 Write-Output ""
-Write-Output "=== SUITE G.O.U.L. v1.1.0 (.gu): $pass/$total TESTES PASSARAM ==="
+Write-Output "=== SUITE G.O.U.L. v1.2.0 (.gu): $pass/$total TESTES PASSARAM ==="
 if ($pass -ne $total) { exit 1 }
